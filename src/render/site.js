@@ -63,7 +63,7 @@ function buildColumn(cx, cz, half, height, mat) {
 }
 
 /** One chopstick arm in arm-local space: pivot at origin, extends along +X, top surface at y = 0. */
-function buildArm(side, mat) {
+function buildArm(side, mat, railMats) {
   const L = TOWER.armLength, w = TOWER.armHalfWidth, D = TOWER.armDepth;
   const g = new THREE.Group();
   const boxes = [];
@@ -97,6 +97,7 @@ function buildArm(side, mat) {
   const d0 = TOWER.catchX - TOWER.catchXTol - TOWER.faceX;
   const d1 = TOWER.catchX + TOWER.catchXTol - TOWER.faceX;
   const railMat = new THREE.MeshStandardMaterial({ map: stripeTexture(), metalness: 0.2, roughness: 0.55, emissive: 0x2a2000 });
+  railMats.push(railMat);
   const rail = new THREE.Mesh(new THREE.BoxGeometry(d1 - d0, 0.28, 1.1), railMat);
   rail.position.set((d0 + d1) / 2, 0.02, -side * (w - 0.55));
   rail.receiveShadow = true;
@@ -149,13 +150,14 @@ export function buildSite(scene) {
   cBody.castShadow = true;
   carriage.add(cBody);
   const arms = [];
+  const railMats = [];
   for (const side of [1, -1]) {
     const pivot = new THREE.Group();
     pivot.position.set(TOWER.faceX, 0, side * TOWER.armPivotZ);
     const hub = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, TOWER.armDepth + 1, 16), mat);
     hub.position.y = -TOWER.armDepth / 2;
     pivot.add(hub);
-    pivot.add(buildArm(side, mat));
+    pivot.add(buildArm(side, mat, railMats));
     carriage.add(pivot);
     arms.push({ pivot, side });
   }
@@ -251,12 +253,26 @@ export function buildSite(scene) {
     site.add(b);
   }
 
-  return { site, carriage, arms };
+  // Aircraft warning lights up the column
+  const warn = new THREE.MeshBasicMaterial({ color: 0xff3020 });
+  const lights = [];
+  for (const y of [40, 80, 120]) {
+    for (const s of [-1, 1]) {
+      const l = new THREE.Mesh(new THREE.SphereGeometry(0.35, 8, 6), warn);
+      l.position.set(TOWER.columnX - TOWER.columnHalf - 0.2, y, s * TOWER.columnHalf);
+      site.add(l); lights.push(l);
+    }
+  }
+  lights.push(beacon);
+
+  return { site, carriage, arms, railMats, lights };
 }
 
 /** Sync tower meshes with sim tower state. */
-export function updateSite(s, tower) {
+export function updateSite(s, tower, time = 0) {
   s.carriage.position.y = tower.top - tower.dip;
+  const on = Math.sin(time * 3.2) > 0.2;
+  for (const l of s.lights) l.visible = on;
   for (let i = 0; i < 2; i++) {
     const a = s.arms[i];
     a.pivot.rotation.y = -a.side * tower.angle[i];

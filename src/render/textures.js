@@ -55,9 +55,9 @@ export function steelTextures(rings = 36, seed = 7) {
   // weld rings and a vertical seam
   for (let i = 0; i <= rings; i++) {
     const y = (i / rings) * H;
-    g.fillStyle = 'rgba(120,112,100,0.55)'; g.fillRect(0, y - 1.5, W, 3);
-    g.fillStyle = 'rgba(255,240,215,0.25)'; g.fillRect(0, y + 1.5, W, 1);
-    rg.fillStyle = '#b0b0b0'; rg.fillRect(0, y - 2, W, 4);
+    g.fillStyle = 'rgba(110,104,96,0.32)'; g.fillRect(0, y - 1, W, 2);
+    g.fillStyle = 'rgba(255,244,225,0.18)'; g.fillRect(0, y + 1, W, 1);
+    rg.fillStyle = '#9a9a9a'; rg.fillRect(0, y - 1.5, W, 3);
   }
   g.fillStyle = 'rgba(110,105,98,0.4)'; g.fillRect(W * 0.62, 0, 2, H);
   // soot/heat streaks near one end (v = 0 is the engine end)
@@ -166,13 +166,13 @@ export function concreteTexture(seed = 5) {
   const S = 512;
   const [c, g] = canvas(S, S);
   const r = rng(seed);
-  g.fillStyle = '#a7a59f'; g.fillRect(0, 0, S, S);
+  g.fillStyle = '#8f8d88'; g.fillRect(0, 0, S, S);
   for (let i = 0; i < 6000; i++) {
     const l = 140 + Math.floor(r() * 60);
     g.fillStyle = `rgba(${l},${l},${l - 4},0.2)`;
     g.fillRect(r() * S, r() * S, 1 + r() * 3, 1 + r() * 3);
   }
-  g.strokeStyle = 'rgba(70,70,68,0.5)'; g.lineWidth = 2;
+  g.strokeStyle = 'rgba(60,60,58,0.22)'; g.lineWidth = 1.5;
   for (let i = 0; i <= 4; i++) {
     g.beginPath(); g.moveTo(0, (i * S) / 4); g.lineTo(S, (i * S) / 4); g.stroke();
     g.beginPath(); g.moveTo((i * S) / 4, 0); g.lineTo((i * S) / 4, S); g.stroke();
@@ -181,7 +181,7 @@ export function concreteTexture(seed = 5) {
   const grd = g.createRadialGradient(S / 2, S / 2, 10, S / 2, S / 2, S / 2);
   grd.addColorStop(0, 'rgba(30,26,22,0.0)'); grd.addColorStop(1, 'rgba(30,26,22,0)');
   g.fillStyle = grd; g.fillRect(0, 0, S, S);
-  return tex(c, { repeat: [12, 12] });
+  return tex(c, { repeat: [7, 7] });
 }
 
 /** Tileable water normal map built from summed sine waves. */
@@ -223,6 +223,53 @@ export function softSprite() {
   grd.addColorStop(0.35, 'rgba(255,255,255,0.55)');
   grd.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = grd; g.fillRect(0, 0, S, S);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** Large-scale variation for the land: R = brightness, G = tidal-flat wetness. Tiles every few km. */
+export function macroTexture(seed = 17) {
+  const S = 512;
+  const [c, g] = canvas(S, S);
+  const r = rng(seed);
+  g.fillStyle = 'rgb(128,0,0)'; g.fillRect(0, 0, S, S);
+  // brightness blotches (wrap around so the texture tiles)
+  const blob = (x, y, rad, col) => {
+    for (const dx of [-S, 0, S]) for (const dy of [-S, 0, S]) {
+      const grd = g.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, rad);
+      grd.addColorStop(0, col); grd.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = grd; g.beginPath(); g.arc(x + dx, y + dy, rad, 0, Math.PI * 2); g.fill();
+    }
+  };
+  g.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 70; i++) blob(r() * S, r() * S, 20 + r() * 70, `rgba(${40 + r() * 50},0,0,0.5)`);
+  g.globalCompositeOperation = 'source-over';
+  for (let i = 0; i < 50; i++) blob(r() * S, r() * S, 15 + r() * 60, `rgba(${60 + r() * 40},0,0,0.35)`);
+  // tidal flats / lagoons
+  g.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 26; i++) blob(r() * S, r() * S, 12 + r() * 46, `rgba(0,${120 + r() * 120},0,0.55)`);
+  g.globalCompositeOperation = 'source-over';
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+/** Soft cumulus puff for billboard clouds. */
+export function cloudTexture(seed = 9) {
+  const S = 256;
+  const [c, g] = canvas(S, S);
+  const r = rng(seed);
+  for (let i = 0; i < 46; i++) {
+    const a = r() * Math.PI * 2, d = Math.pow(r(), 0.7) * S * 0.3;
+    const x = S / 2 + Math.cos(a) * d * 1.3, y = S / 2 + Math.sin(a) * d * 0.6 + 10;
+    const rad = S * (0.08 + r() * 0.14);
+    const shade = 225 + Math.floor(r() * 30) - (y > S / 2 ? 30 : 0);
+    const grd = g.createRadialGradient(x, y - rad * 0.2, 0, x, y, rad);
+    grd.addColorStop(0, `rgba(${shade},${shade},${shade + 4},0.55)`);
+    grd.addColorStop(1, `rgba(${shade},${shade},${shade + 4},0)`);
+    g.fillStyle = grd; g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2); g.fill();
+  }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;

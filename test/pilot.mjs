@@ -80,11 +80,12 @@ export function createPilot({ aimOffset = { x: 0, z: 0 } } = {}) {
     };
     let pitch = axisKey(desTh, v.theta, v.thetaRate, belly ? 90 * DEG : 0, belly ? spec.glideCmd : spec.cmdTilt);
     const roll = axisKey(desPh, v.phi, v.phiRate, 0, belly ? spec.glideCmd : spec.cmdTilt);
-    if (flipNow) pitch = -1;
+    // Manual flip: light the engines first, then hold S.
+    if (flipNow) pitch = v.throttle > 0.3 || v.theta < 62 * DEG ? -1 : 0;
 
     // ---- throttle keys (only when throttle assist is off, or during a manual flip)
     let thrDes = null;
-    if (flipNow) thrDes = v.theta > 58 * DEG ? 0 : 0.85;
+    if (flipNow) thrDes = 0.85;
     else if (!as.throttle && v.flipped) {
       const rho = airDensity(v.pos.y);
       const speed = Math.hypot(v.vel.x, v.vel.y, v.vel.z);

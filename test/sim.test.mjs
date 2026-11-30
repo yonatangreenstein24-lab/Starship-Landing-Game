@@ -171,6 +171,18 @@ test('steering and throttle respond at the same time', () => {
   assert.ok(Math.abs(v.throttle - thr) < 1e-9, 'throttle holds when the arrow is released');
 });
 
+test('holding S belly-first with engines off brakes the glide without flipping', () => {
+  const g = atStage('ship', { ...DEFAULT, flip: false, throttle: false });
+  for (let i = 0; i < 60 * 6; i++) g.step(1 / 60, keysToInput({ s: true }));
+  const v = g.vehicle;
+  assert.equal(v.flipped, false);
+  assert.equal(v.flipping, false);
+  assert.ok(v.theta > 60 * DEG && v.theta < 80 * DEG, `nose raised for braking (${(v.theta / DEG).toFixed(0)}°)`);
+  for (let i = 0; i < 60 * 3; i++) g.step(1 / 60, keysToInput({ s: true, up: true }));
+  for (let i = 0; i < 60 * 4 && !v.flipped; i++) g.step(1 / 60, keysToInput({ s: true }));
+  assert.equal(v.flipped, true, 'S with throttle above 25% flips upright');
+});
+
 test('simulation is deterministic for the same inputs', () => {
   const a = atStage('ship'); const b = atStage('ship');
   flyStage(a); flyStage(b);

@@ -11,7 +11,7 @@ const plumeVert = /* glsl */`
     vUv = uv;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     vec3 n = normalize(normalMatrix * normal);
-    vRim = abs(dot(n, normalize(-mv.xyz)));
+    vRim = clamp(abs(dot(n, normalize(-mv.xyz))), 0.0, 1.0);
     gl_Position = projectionMatrix * mv;
     #include <logdepthbuf_vertex>
   }
@@ -29,8 +29,8 @@ const plumeFrag = /* glsl */`
   void main() {
     #include <logdepthbuf_fragment>
     float along = 1.0 - vUv.y;          // 0 at the nozzle, 1 at the tail
-    float fade = pow(1.0 - along, uPower);
-    float body = pow(vRim, 1.4);
+    float fade = pow(clamp(1.0 - along, 0.0, 1.0), uPower);
+    float body = pow(max(vRim, 0.0), 1.4);
     float diamonds = 1.0 - uDiamonds * 0.45 * (0.5 + 0.5 * cos(along * 42.0 - 1.2)) * (1.0 - along);
     float flicker = 0.88 + 0.12 * sin(uTime * 53.0 + along * 17.0) * sin(uTime * 31.0);
     vec3 col = mix(uEdge, uCore, clamp(fade * body * 1.3, 0.0, 1.0));
@@ -103,7 +103,7 @@ const glowFrag = /* glsl */`
   #include <logdepthbuf_pars_fragment>
   void main() {
     #include <logdepthbuf_fragment>
-    float rim = pow(1.0 - vRim, 2.0);
+    float rim = pow(max(0.0, 1.0 - vRim), 2.0);
     float n = 0.8 + 0.2 * sin(vUv.y * 40.0 + uTime * 12.0) * sin(vUv.x * 30.0 - uTime * 7.0);
     float a = clamp(rim * 1.4 + 0.15, 0.0, 1.0) * uIntensity * n;
     gl_FragColor = vec4(uColor * a, a);

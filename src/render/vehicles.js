@@ -10,7 +10,8 @@ const R = 4.5;
 function steelMat(rings, seed, tint = 0xffffff) {
   const t = steelTextures(rings, seed);
   return new THREE.MeshStandardMaterial({
-    color: tint, map: t.map, roughnessMap: t.rough, metalness: 0.92, roughness: 0.42, envMapIntensity: 1.15,
+    color: new THREE.Color(tint).multiply(new THREE.Color(0xc4c8cc)), map: t.map, roughnessMap: t.rough,
+    metalness: 1.0, roughness: 0.34, envMapIntensity: 0.85,
   });
 }
 
@@ -93,8 +94,10 @@ export function buildBooster() {
   }
   root.add(hsr);
   // Top dome
-  const dome = new THREE.Mesh(new THREE.CircleGeometry(R, 48), ventMat);
-  dome.rotation.x = -Math.PI / 2; dome.position.y = H;
+  const domeGeo = new THREE.SphereGeometry(R * 0.98, 48, 12, 0, Math.PI * 2, 0, Math.PI / 2);
+  const dome = new THREE.Mesh(domeGeo, steelMat(6, 47, 0x9ea3a8));
+  dome.scale.y = 0.28; dome.position.y = H - 0.9;
+  dome.userData.noShadow = true;
   root.add(dome);
   // Bottom heat shield plate
   const plate = new THREE.Mesh(new THREE.CircleGeometry(R, 48), em.dark);
@@ -171,7 +174,7 @@ export function buildBooster() {
   light.position.y = -8;
   root.add(light);
 
-  root.traverse((o) => { if (o.isMesh && !o.material.blending) { o.castShadow = true; o.receiveShadow = true; } });
+  root.traverse((o) => { if (o.isMesh && !o.material.blending) { o.castShadow = true; o.receiveShadow = !o.userData.noShadow; } });
   return { root, fins, pins, plume, glow, light, kind: 'booster', spec };
 }
 
