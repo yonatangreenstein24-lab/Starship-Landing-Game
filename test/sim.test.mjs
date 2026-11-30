@@ -1,0 +1,188 @@
+// Headless simulation tests: node --test test/sim.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Game } from '../src/sim/mission.js';
+import { INTRO_DURATION } from '../src/sim/intro.js';
+import { TOWER, VEHICLES, DEG } from '../src/sim/constants.js';
+import { createVehicle, pinPoint } from '../src/sim/vehicle.js';
+import { createTower, evaluateCatch } from '../src/sim/tower.js';
+import { flyStage, keysToInput } from './pilot.mjs';
+
+const ALL_OFF = { stability: false, throttle: false, approach: false, flip: false };
+const ALL_ON = { stability: true, throttle: true, approach: true, flip: true };
+const DEFAULT = { stability: true, throttle: true, approach: false, flip: true };
+
+function atStage(stage, assists = DEFAULT) {
+  const g = new Game();
+  g.assists = { ...assists };
+  g.skipIntro();
+  if (stage === 'ship') g._enterBriefing('ship');
+  g.startFlight();
+  return g;
+}
+
+function flyNoInput(g, maxSeconds = 400) {
+  let t = 0;
+  while (g.phase === 'flight' && t < maxSeconds) { g.step(1 / 60, {}); t += 1 / 60; }
+}
+
+test('skipping the intro and watching it end at the same starting point', () => {
+  const skipped = new Game();
+  skipped.step(1.3, {});
+  skipped.skipIntro();
+  const watched = new Game();
+  let t = 0;
+  while (watched.phase === 'intro') { watched.step(1 / 60, { pitch: 1, thrUp: true }); t += 1 / 60; }
+  assert.ok(t >= INTRO_DURATION - 0.05, 'intro ran its full length');
+  assert.equal(skipped.phase, 'briefing');
+  assert.deepEqual(watched.snapshot(), skipped.snapshot());
+});
+
+for (const [name, assists] of [['default assists', DEFAULT], ['all assists off', ALL_OFF], ['stability only', { ...ALL_OFF, stability: true }]]) {
+  for (const stage of ['booster', 'ship']) {
+    test(`keyboard pilot catches ${stage} with ${name}`, () => {
+      const g = atStage(stage, assists);
+      const r = flyStage(g);
+      assert.equal(r.outcome, null, r.outcome && `${r.outcome.reason}: ${r.outcome.detail}`);
+      assert.equal(r.phase, stage === 'booster' ? 'caught' : 'complete');
+      assert.ok(r.result.fuel > 0.1, 'caught with fuel to spare');
+    });
+  }
+}
+
+for (const stage of ['booster', 'ship']) {
+  test(`all assists on brings ${stage} into the arms with no input`, () => {
+    const g = atStage(stage, ALL_ON);
+    flyNoInput(g);
+    assert.equal(g.outcome, null, g.outcome && g.outcome.reason);
+    assert.ok(g.vehicle.caught);
+  });
+}
+
+test('default assists with no steering misses and explains why', () => {
+  const g = atStage('booster');
+  flyNoInput(g);
+  assert.equal(g.phase, 'crashed');
+  assert.match(g.outcome.reason, /Missed|beside|past|tower|arm/i);
+  assert.ok(g.outcome.detail.length > 20);
+});
+
+test('no throttle with throttle assist off ends in a hard impact', () => {
+  const g = atStage('booster', { ...DEFAULT, throttle: false });
+  flyNoInput(g);
+  assert.equal(g.phase, 'crashed');
+  assert.ok(g.vehicle.destroyed || /Missed/.test(g.outcome.reason));
+});
+
+test('steering into the tower is a tower strike', () => {
+  const g = atStage('booster');
+  flyStage(g, { aimOffset: { x: -13, z: 0 } });
+  assert.equal(g.phase, 'crashed');
+  assert.match(g.outcome.reason, /tower/i);
+});
+
+test('descending beside the gap hits an arm or passes it', () => {
+  const g = atStage('booster');
+  flyStage(g, { aimOffset: { x: 0, z: 6.5 } });
+  assert.equal(g.phase, 'crashed');
+  assert.match(g.outcome.reason, /arm|left|right|centre/i);
+});
+
+test('flying past the arm tips is a flyby, not a catch', () => {
+  const g = atStage('booster');
+  flyStage(g, { aimOffset: { x: 40, z: 0 } });
+  assert.equal(g.phase, 'crashed');
+  assert.match(g.outcome.reason, /beyond the arm tips|too far out|Missed/i);
+});
+
+test('catch check boundaries match the drawn catch rails', () => {
+  const tower = createTower(VEHICLES.booster.armTop);
+  tower.angle = [0, 0];
+  const v = createVehicle('booster');
+  const place = (x, z) => {
+    v.theta = 0; v.phi = 0;
+    v.pos = { x, y: tower.top - v.spec.pinOffset, z };
+    v.vel = { x: 0, y: -2, z: 0 };
+  };
+  place(TOWER.catchX + TOWER.catchXTol - 0.05, 0);
+  assert.equal(evaluateCatch(v, tower).ok, true);
+  place(TOWER.catchX + TOWER.catchXTol + 0.05, 0);
+  assert.equal(evaluateCatch(v, tower).ok, false);
+  place(TOWER.catchX - TOWER.catchXTol + 0.05, 0);
+  assert.equal(evaluateCatch(v, tower).ok, true);
+  place(TOWER.catchX - TOWER.catchXTol - 0.05, 0);
+  assert.equal(evaluateCatch(v, tower).ok, false);
+  place(0, TOWER.catchZTol - 0.05);
+  assert.equal(evaluateCatch(v, tower).ok, true);
+  place(0, -(TOWER.catchZTol + 0.05));
+  assert.match(evaluateCatch(v, tower).reason, /right of centre/);
+  place(0, 0); v.vel.y = -(TOWER.maxDescent + 0.5);
+  assert.match(evaluateCatch(v, tower).reason, /Came down at/);
+  place(0, 0); v.theta = TOWER.maxTilt + 1 * DEG;
+  v.pos.x -= Math.sin(v.theta) * -v.spec.pinOffset; // keep the pins centred
+  assert.match(evaluateCatch(v, tower).reason, /Tilted/);
+});
+
+test('booster checkpoint survives a Starship crash; retry restarts Starship before reentry', () => {
+  const g = atStage('booster');
+  flyStage(g);
+  assert.equal(g.phase, 'caught');
+  assert.equal(g.checkpoint.boosterCaught, true);
+  g.continue();
+  assert.equal(g.phase, 'interlude');
+  for (let i = 0; i < 400 && g.phase === 'interlude'; i++) g.step(1 / 30, {});
+  assert.equal(g.phase, 'briefing');
+  assert.equal(g.stage, 'ship');
+  assert.equal(g.tower.status, 'standby');
+  assert.deepEqual(g.tower.angle, [TOWER.armOpenAngle, TOWER.armOpenAngle], 'tower is clear with arms open');
+  const fresh = g.snapshot();
+  g.startFlight();
+  // Crash on purpose: cut the throttle assist and never throttle up.
+  g.assists.throttle = false; g.assists.flip = false;
+  flyNoInput(g);
+  assert.equal(g.phase, 'crashed');
+  assert.equal(g.outcome.stage, 'ship');
+  assert.equal(g.checkpoint.boosterCaught, true, 'booster credit kept');
+  g.retry();
+  assert.equal(g.phase, 'briefing');
+  assert.equal(g.stage, 'ship');
+  const again = g.snapshot();
+  assert.deepEqual(again.vehicle, fresh.vehicle, 'retry starts from the same pre-reentry state');
+  assert.equal(again.missionTime, fresh.missionTime);
+  g.assists = { ...DEFAULT };
+  g.startFlight();
+  const r = flyStage(g);
+  assert.equal(r.phase, 'complete');
+  g.restartMission();
+  assert.equal(g.phase, 'intro');
+  assert.equal(g.checkpoint.boosterCaught, false);
+});
+
+test('steering and throttle respond at the same time', () => {
+  const g = atStage('booster', { ...DEFAULT, throttle: false });
+  const t0 = g.vehicle.throttle;
+  for (let i = 0; i < 60; i++) g.step(1 / 60, keysToInput({ w: true, d: true, up: true }));
+  const v = g.vehicle;
+  assert.ok(v.theta > 3 * DEG, `tilted toward tower (${(v.theta / DEG).toFixed(1)}°)`);
+  assert.ok(v.phi > 3 * DEG, 'tilted right');
+  assert.ok(v.throttle > t0 + 0.4, 'throttle rose while steering');
+  const thr = v.throttle;
+  for (let i = 0; i < 30; i++) g.step(1 / 60, keysToInput({ s: true }));
+  assert.ok(Math.abs(v.throttle - thr) < 1e-9, 'throttle holds when the arrow is released');
+});
+
+test('simulation is deterministic for the same inputs', () => {
+  const a = atStage('ship'); const b = atStage('ship');
+  flyStage(a); flyStage(b);
+  assert.deepEqual(a.snapshot(), b.snapshot());
+});
+
+test('reentry starts high and keeps the high-altitude part short', () => {
+  for (const stage of ['booster', 'ship']) {
+    const g = atStage(stage, ALL_ON);
+    let real = 0;
+    while (g.phase === 'flight' && g.vehicle.pos.y > 2500) { g.step(1 / 60, {}); real += 1 / 60; }
+    assert.ok(VEHICLES[stage].start.pos.y > 10000);
+    assert.ok(real < 40, `${stage}: ${real.toFixed(0)} s real time above 2.5 km`);
+  }
+});

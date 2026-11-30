@@ -1,0 +1,265 @@
+<title>Starship Landing</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700&family=Barlow:wght@400;500;600&display=swap">
+<style>
+/* Layout: full-bleed 3D view with a launch-webcast overlay — telemetry strip along
+   the bottom, mission clock top-left, tower status top-right, alignment scope bottom-right. */
+:root {
+  color-scheme: dark;
+  --ink: #eef2f5;
+  --dim: #9eabb6;
+  --faint: #66727c;
+  --panel: rgba(9, 13, 17, 0.66);
+  --panel-solid: #0c1116;
+  --line: rgba(232, 240, 246, 0.14);
+  --rail: #f2c230;       /* catch-rail yellow, also the UI accent */
+  --go: #5fdc8f;
+  --warn: #ffb547;
+  --bad: #ff6150;
+  --sky: #0d1a26;
+  --f-display: "Barlow Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
+  --f-body: "Barlow", "Helvetica Neue", Arial, system-ui, sans-serif;
+}
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body { background: var(--sky); color: var(--ink); font-family: var(--f-body); overflow: hidden; user-select: none; -webkit-user-select: none; }
+#game { position: fixed; inset: 0; display: block; width: 100%; height: 100%; outline: none; }
+.hud { position: fixed; pointer-events: none; font-family: var(--f-display); letter-spacing: 0.02em; }
+.hud * { pointer-events: none; }
+.hud button, .hud .clickable { pointer-events: auto; }
+.label { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
+.num { font-variant-numeric: tabular-nums; }
+
+/* top-left: mission clock */
+#hud-clock { top: calc(14px + env(safe-area-inset-top, 0px)); left: calc(18px + env(safe-area-inset-left, 0px)); display: grid; gap: 2px; }
+#hud-clock .brand { font-size: 12px; letter-spacing: 0.32em; color: var(--dim); font-weight: 600; }
+#hud-clock .t { font-size: 30px; font-weight: 500; line-height: 1; text-shadow: 0 1px 6px rgba(0,0,0,0.5); }
+#hud-clock .stage { font-size: 15px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink); }
+#hud-clock .stage .credit { color: var(--go); margin-left: 8px; font-size: 12px; letter-spacing: 0.14em; }
+
+/* top-right: tower + camera */
+#hud-status { top: calc(14px + env(safe-area-inset-top, 0px)); right: calc(18px + env(safe-area-inset-right, 0px)); display: grid; justify-items: end; gap: 6px; }
+.pill { display: inline-flex; align-items: center; gap: 8px; padding: 5px 11px; border-radius: 3px; background: var(--panel); border: 1px solid var(--line); font-size: 13px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; }
+.pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+.pill.ready .dot { background: var(--go); box-shadow: 0 0 8px var(--go); }
+.pill.closing .dot { background: var(--rail); box-shadow: 0 0 8px var(--rail); }
+.pill.caught .dot { background: var(--go); }
+.pill.missed .dot { background: var(--bad); }
+.pill.warp { color: var(--rail); }
+.small { font-size: 12px; color: var(--dim); letter-spacing: 0.08em; }
+
+/* bottom: telemetry strip */
+#hud-telemetry { left: calc(18px + env(safe-area-inset-left, 0px)); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); display: grid; gap: 8px; }
+#hud-telemetry .vname { font-size: 20px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; display: flex; gap: 10px; align-items: baseline; }
+#hud-telemetry .vname .phase { font-size: 13px; color: var(--rail); letter-spacing: 0.16em; }
+.gauges { display: flex; gap: 6px; flex-wrap: wrap; max-width: min(760px, calc(100vw - 300px)); }
+.g { background: var(--panel); border: 1px solid var(--line); border-radius: 3px; padding: 7px 12px 8px; min-width: 92px; display: grid; gap: 3px; }
+.g .v { font-size: 26px; font-weight: 500; line-height: 1; }
+.g .v small { font-size: 13px; color: var(--dim); margin-left: 3px; font-weight: 500; }
+.g.warn .v { color: var(--warn); }
+.g.bad .v { color: var(--bad); }
+.g.good .v { color: var(--go); }
+.bar { height: 5px; background: rgba(255,255,255,0.12); border-radius: 2px; overflow: hidden; margin-top: 2px; }
+.bar i { display: block; height: 100%; width: 0; background: var(--ink); }
+.g.thr .bar i { background: var(--rail); }
+.g.fuel .bar i { background: #8fd3ff; }
+.tag { font-size: 10px; letter-spacing: 0.16em; color: var(--rail); margin-left: 6px; }
+
+/* bottom-right: alignment scope */
+#hud-align { right: calc(18px + env(safe-area-inset-right, 0px)); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); width: 236px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px 10px; display: grid; gap: 6px; }
+#hud-align canvas { width: 216px; height: 216px; display: block; }
+#hud-align .head { display: flex; justify-content: space-between; align-items: baseline; }
+#align-msg { font-size: 15px; font-weight: 600; letter-spacing: 0.04em; min-height: 19px; }
+#align-msg.good { color: var(--go); }
+#align-msg.warn { color: var(--warn); }
+
+/* left: assists */
+#hud-assists { left: calc(18px + env(safe-area-inset-left, 0px)); top: 50%; transform: translateY(-50%); display: grid; gap: 4px; }
+.as { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); background: var(--panel); border: 1px solid var(--line); border-radius: 3px; padding: 4px 9px 4px 4px; cursor: pointer; font-family: var(--f-display); }
+.as kbd { font-family: var(--f-display); font-size: 12px; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 2px; background: rgba(255,255,255,0.08); color: var(--ink); }
+.as .st { margin-left: auto; padding-left: 10px; font-size: 11px; letter-spacing: 0.14em; }
+.as.on { color: var(--ink); }
+.as.on .st { color: var(--go); }
+.as.off .st { color: var(--faint); }
+.as:focus-visible, button:focus-visible { outline: 2px solid var(--rail); outline-offset: 2px; }
+
+/* centre prompts */
+#hud-prompt { top: 16%; left: 50%; transform: translateX(-50%); text-align: center; display: grid; gap: 6px; justify-items: center; }
+#prompt-main { font-size: 26px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; text-shadow: 0 2px 10px rgba(0,0,0,0.6); }
+#prompt-sub { font-size: 16px; color: var(--ink); background: var(--panel); padding: 4px 12px; border-radius: 3px; letter-spacing: 0.04em; }
+#prompt-main.rail { color: var(--rail); }
+#prompt-main.go { color: var(--go); }
+#prompt-main.bad { color: var(--bad); }
+#hud-toast { top: calc(70px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); max-width: min(560px, calc(100vw - 32px)); background: var(--panel-solid); border: 1px solid var(--line); border-left: 3px solid var(--rail); padding: 8px 14px; border-radius: 3px; font-family: var(--f-body); font-size: 14px; line-height: 1.4; transition: opacity 0.3s; }
+#hud-toast b { font-family: var(--f-display); letter-spacing: 0.08em; text-transform: uppercase; margin-right: 6px; }
+
+/* overlays */
+.ov { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px max(16px, env(safe-area-inset-left, 0px)) 24px max(16px, env(safe-area-inset-right, 0px)); pointer-events: none; }
+.ov .card { pointer-events: auto; width: min(620px, 100%); background: rgba(8, 12, 16, 0.86); border: 1px solid var(--line); border-radius: 6px; padding: 26px 28px 22px; display: grid; gap: 14px; box-shadow: 0 20px 60px rgba(0,0,0,0.45); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); max-height: calc(100vh - 48px); overflow: auto; }
+.card h1, .card h2 { font-family: var(--f-display); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; margin: 0; text-wrap: balance; }
+.card h1 { font-size: 34px; line-height: 1.05; }
+.card h2 { font-size: 26px; line-height: 1.1; }
+.card .eyebrow { font-family: var(--f-display); font-size: 13px; letter-spacing: 0.24em; text-transform: uppercase; color: var(--rail); font-weight: 600; }
+.card p { margin: 0; font-size: 15px; line-height: 1.5; color: var(--ink); max-width: 62ch; }
+.card p.dim { color: var(--dim); font-size: 14px; }
+.card .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.btn { font-family: var(--f-display); font-size: 16px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: #11161b; background: var(--rail); border: 0; border-radius: 3px; padding: 10px 18px; cursor: pointer; }
+.btn.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+.btn kbd { font-family: var(--f-display); font-size: 12px; opacity: 0.7; margin-left: 8px; }
+.limits { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.limits div { border: 1px solid var(--line); border-radius: 3px; padding: 6px 8px; display: grid; gap: 2px; }
+.limits b { font-family: var(--f-display); font-size: 20px; font-weight: 500; }
+.keys { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; font-size: 14px; align-items: center; }
+.keys kbd { font-family: var(--f-display); font-size: 13px; letter-spacing: 0.06em; background: rgba(255,255,255,0.08); border: 1px solid var(--line); border-radius: 3px; padding: 2px 7px; white-space: nowrap; justify-self: start; }
+.assist-list { display: grid; gap: 6px; }
+.assist-item { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; align-items: start; text-align: left; background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; color: var(--ink); cursor: pointer; font-family: var(--f-body); }
+.assist-item .nm { font-family: var(--f-display); font-size: 15px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+.assist-item .ex { grid-column: 2; font-size: 13px; color: var(--dim); line-height: 1.4; }
+.assist-item kbd { grid-row: span 2; font-family: var(--f-display); width: 22px; height: 22px; display: grid; place-items: center; border-radius: 3px; background: rgba(255,255,255,0.08); font-size: 13px; }
+.assist-item .st { font-family: var(--f-display); font-size: 12px; letter-spacing: 0.14em; margin-left: 8px; }
+.assist-item.on { border-color: rgba(95, 220, 143, 0.45); }
+.assist-item.on .st { color: var(--go); }
+.assist-item.off .st { color: var(--faint); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 6px; }
+.stats div { border: 1px solid var(--line); border-radius: 3px; padding: 6px 8px; display: grid; gap: 2px; }
+.stats b { font-family: var(--f-display); font-size: 20px; font-weight: 500; }
+.fail h2 { color: var(--bad); }
+.win h1 { color: var(--go); }
+
+#ov-intro { place-items: end center; padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
+#intro-caption { font-family: var(--f-display); font-size: 30px; font-weight: 500; letter-spacing: 0.24em; text-transform: uppercase; text-shadow: 0 2px 12px rgba(0,0,0,0.7); text-align: center; }
+#intro-sub { font-family: var(--f-display); font-size: 15px; letter-spacing: 0.2em; color: var(--dim); text-align: center; margin-top: 6px; }
+#btn-skip { position: fixed; top: calc(16px + env(safe-area-inset-top, 0px)); right: calc(18px + env(safe-area-inset-right, 0px)); pointer-events: auto; }
+#ov-focus .card { width: min(380px, 100%); text-align: center; justify-items: center; cursor: pointer; }
+#build-tag { position: fixed; right: calc(8px + env(safe-area-inset-right, 0px)); bottom: calc(4px + env(safe-area-inset-bottom, 0px)); font-family: var(--f-display); font-size: 10px; letter-spacing: 0.1em; color: var(--faint); pointer-events: none; }
+#vignette { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 62%, rgba(0,0,0,0.38) 100%); }
+@media (max-width: 760px) {
+  #hud-assists { display: none; }
+  #hud-align { width: 170px; }
+  #hud-align canvas { width: 150px; height: 150px; }
+  .gauges { max-width: calc(100vw - 220px); }
+  .g { min-width: 72px; padding: 5px 8px; }
+  .g .v { font-size: 20px; }
+  .limits { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) { #hud-toast { transition: none; } }
+</style>
+
+<canvas id="game" tabindex="0" aria-label="Starship Landing 3D view"></canvas>
+<div id="vignette"></div>
+
+<div class="hud" id="hud-clock" hidden>
+  <div class="brand">STARSHIP LANDING</div>
+  <div class="t num" id="clock">T+00:00:00</div>
+  <div class="stage" id="stage-label">Super Heavy<span class="credit" id="credit" hidden>Booster caught ✓</span></div>
+</div>
+
+<div class="hud" id="hud-status" hidden>
+  <div class="pill" id="tower-pill"><span class="dot"></span><span id="tower-text">Tower standby</span></div>
+  <div class="pill" id="cam-pill">Follow cam <span class="small">C</span></div>
+  <div class="pill warp" id="warp-pill" hidden>Time ×4</div>
+</div>
+
+<div class="hud" id="hud-assists" hidden></div>
+
+<div class="hud" id="hud-telemetry" hidden>
+  <div class="vname"><span id="tm-name">Super Heavy</span><span class="phase" id="tm-phase">Descent</span></div>
+  <div class="gauges">
+    <div class="g" id="g-alt"><span class="label">Altitude</span><span class="v num" id="v-alt">0</span></div>
+    <div class="g" id="g-desc"><span class="label">Descent</span><span class="v num" id="v-desc">0</span></div>
+    <div class="g" id="g-hs"><span class="label">Sideways</span><span class="v num" id="v-hs">0</span></div>
+    <div class="g thr" id="g-thr"><span class="label">Throttle<span class="tag" id="thr-auto" hidden>AUTO</span></span><span class="v num" id="v-thr">0</span><div class="bar"><i id="b-thr"></i></div></div>
+    <div class="g fuel" id="g-fuel"><span class="label">Fuel</span><span class="v num" id="v-fuel">100</span><div class="bar"><i id="b-fuel"></i></div></div>
+    <div class="g" id="g-tilt"><span class="label">Tilt</span><span class="v num" id="v-tilt">0</span></div>
+    <div class="g" id="g-pins" hidden><span class="label">Pins above arms</span><span class="v num" id="v-pins">0</span></div>
+  </div>
+</div>
+
+<div class="hud" id="hud-align" hidden>
+  <div class="head"><span class="label">Catch alignment · top view</span><span class="small num" id="align-range">50 m</span></div>
+  <canvas id="align-canvas" width="432" height="432"></canvas>
+  <div id="align-msg">—</div>
+</div>
+
+<div class="hud" id="hud-prompt" hidden><div id="prompt-main"></div><div id="prompt-sub" hidden></div></div>
+<div class="hud" id="hud-toast" hidden></div>
+
+<div class="ov" id="ov-intro" hidden>
+  <div><div id="intro-caption"></div><div id="intro-sub">Integrated Flight · Booster catch + Ship catch</div></div>
+  <button class="btn" id="btn-skip" type="button">Skip intro<kbd>Space</kbd></button>
+</div>
+
+<div class="ov" id="ov-brief" hidden>
+  <div class="card">
+    <div class="eyebrow" id="brief-eyebrow">Vehicle 1 of 2</div>
+    <h1 id="brief-title">Catch Super Heavy</h1>
+    <p id="brief-text"></p>
+    <div class="limits" id="brief-limits"></div>
+    <div class="keys" id="brief-keys"></div>
+    <div class="label">Flight assists · press 1–4 any time</div>
+    <div class="assist-list" id="brief-assists"></div>
+    <div class="row"><button class="btn" id="btn-start" type="button">Take control<kbd>Enter</kbd></button><button class="btn ghost" id="btn-restart-brief" type="button">Restart mission</button></div>
+  </div>
+</div>
+
+<div class="ov" id="ov-crash" hidden>
+  <div class="card fail">
+    <div class="eyebrow" id="crash-eyebrow">Super Heavy lost</div>
+    <h2 id="crash-reason">Crashed</h2>
+    <p id="crash-detail"></p>
+    <p class="dim" id="crash-credit" hidden>Your booster catch is saved. Retry starts Starship just before reentry.</p>
+    <div class="row"><button class="btn" id="btn-retry" type="button">Retry<kbd>R</kbd></button><button class="btn ghost" id="btn-restart-crash" type="button">Restart mission</button></div>
+  </div>
+</div>
+
+<div class="ov" id="ov-caught" hidden>
+  <div class="card win">
+    <div class="eyebrow">Checkpoint saved</div>
+    <h1>Super Heavy caught</h1>
+    <div class="stats" id="caught-stats"></div>
+    <p class="dim">The tower lowers the booster onto the launch mount and clears the arms. Starship is coming home about an hour later.</p>
+    <div class="row"><button class="btn" id="btn-continue" type="button">Continue to Starship<kbd>Enter</kbd></button></div>
+  </div>
+</div>
+
+<div class="ov" id="ov-interlude" hidden>
+  <div class="card">
+    <div class="eyebrow">Mission clock advancing</div>
+    <h2 class="num" id="interlude-clock">T+00:07:00</h2>
+    <p>Booster secured on the launch mount. Arms reset to Starship catch height. Starship V3 is completing its coast phase and lining up for reentry.</p>
+    <div class="row"><button class="btn ghost" id="btn-interlude-skip" type="button">Skip ahead<kbd>Enter</kbd></button></div>
+  </div>
+</div>
+
+<div class="ov" id="ov-complete" hidden>
+  <div class="card win">
+    <div class="eyebrow">Mission complete</div>
+    <h1>Both vehicles caught</h1>
+    <div class="stats" id="complete-stats"></div>
+    <p class="dim" id="complete-assists"></p>
+    <div class="row"><button class="btn" id="btn-restart-win" type="button">Fly the mission again<kbd>Enter</kbd></button></div>
+  </div>
+</div>
+
+<div class="ov" id="ov-pause" hidden>
+  <div class="card">
+    <div class="eyebrow">Paused</div>
+    <h2>Flight on hold</h2>
+    <div class="keys" id="pause-keys"></div>
+    <div class="label">Flight assists</div>
+    <div class="assist-list" id="pause-assists"></div>
+    <div class="row"><button class="btn" id="btn-resume" type="button">Resume<kbd>P</kbd></button><button class="btn ghost" id="btn-restart-pause" type="button">Restart mission</button></div>
+  </div>
+</div>
+
+<div class="ov" id="ov-focus" hidden>
+  <div class="card" id="focus-card">
+    <div class="eyebrow">Keyboard paused</div>
+    <h2>Click to fly</h2>
+    <p class="dim">The game lost keyboard focus, so held keys were released. Click here to continue.</p>
+  </div>
+</div>
+
+<div id="build-tag"></div>
+<!--APP-->
