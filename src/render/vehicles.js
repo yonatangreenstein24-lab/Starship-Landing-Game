@@ -211,7 +211,8 @@ export function buildBooster() {
   core.position.y = bodyLen + 1.7;
   root.add(core);
   const slatGeo = new THREE.BoxGeometry(0.34, 2.25, 0.5);
-  const slats = new THREE.InstancedMesh(slatGeo, bandMat, 40);
+  const slatMat = plainMaterial(hu, { color: 0x6a6866, metalness: 0.75, roughness: 0.6, envMapIntensity: 1.2 });
+  const slats = new THREE.InstancedMesh(slatGeo, slatMat, 40);
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
   for (let i = 0; i < 40; i++) {
     const a = (i / 40) * Math.PI * 2;
@@ -311,7 +312,7 @@ export function buildBooster() {
   glow.renderOrder = 4;
   root.add(glow);
 
-  const light = new THREE.PointLight(0xffa860, 0, 600, 1.4);
+  const light = new THREE.PointLight(0xffa860, 0, 260, 1.6);
   light.position.y = -12;
   root.add(light);
 
@@ -472,7 +473,7 @@ export function buildShip() {
   glow.renderOrder = 4;
   root.add(glow);
 
-  const light = new THREE.PointLight(0xffa860, 0, 450, 1.4);
+  const light = new THREE.PointLight(0xffa860, 0, 220, 1.6);
   light.position.y = -10;
   root.add(light);
 

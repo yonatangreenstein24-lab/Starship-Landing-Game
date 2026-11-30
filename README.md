@@ -42,6 +42,7 @@ npm install
 npm run build      # -> dist/starship-landing.html and dist/play-local.html
 npm test           # headless simulation tests (both catches, crashes, checkpoint, retry)
 npm run test:e2e   # browser test of the built page with real keyboard input
+npm run views      # screenshots of the key moments in both cameras -> shots/
 ```
 
 ### Layout

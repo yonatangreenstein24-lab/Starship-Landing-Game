@@ -209,8 +209,9 @@ function landMaterial() {
           float flats = smoothstep(0.50, 0.58, big + 0.12 * mid) * smoothstep(900.0, 1800.0, dx);
           col = mix(col, mix(mud, salt, smoothstep(0.45, 0.7, mid)), flats);
           // South Bay style lagoon water with muddy margins
-          float lag = smoothstep(0.60, 0.63, big + 0.06 * mid) * smoothstep(2200.0, 3200.0, dx);
-          float margin = smoothstep(0.57, 0.60, big + 0.06 * mid) * smoothstep(2200.0, 3200.0, dx);
+          float lagZone = smoothstep(2200.0, 3200.0, dx) * (1.0 - smoothstep(9000.0, 14000.0, dx));
+          float lag = smoothstep(0.665, 0.69, big + 0.06 * mid) * lagZone;
+          float margin = smoothstep(0.635, 0.665, big + 0.06 * mid) * lagZone;
           col = mix(col, wetSand * 1.1, margin * (1.0 - lag));
           col = mix(col, lagoon, lag);
           landWater = lag;

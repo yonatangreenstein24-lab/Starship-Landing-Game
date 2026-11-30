@@ -13,9 +13,9 @@ export function buildCatchGuide(scene) {
   const group = new THREE.Group();
   const lineMat = new THREE.MeshBasicMaterial({ color: GO, transparent: true, opacity: 0, depthWrite: false, toneMapped: false });
   const ringMat = new THREE.MeshBasicMaterial({ color: GO, transparent: true, opacity: 0, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
-  const lineGeo = new THREE.CylinderGeometry(0.07, 0.07, 1, 6);
+  const lineGeo = new THREE.CylinderGeometry(0.16, 0.16, 1, 6);
   lineGeo.translate(0, 0.5, 0);
-  const ringGeo = new THREE.RingGeometry(0.55, 0.85, 40);
+  const ringGeo = new THREE.RingGeometry(0.75, 1.25, 40);
   ringGeo.rotateX(-Math.PI / 2);
   const items = [];
   for (let i = 0; i < 2; i++) {
@@ -57,7 +57,7 @@ export function updateCatchGuide(cg, site, model, game, dt) {
   if (game.tower.status === 'caught') cg.flash = Math.max(0, cg.flash - dt * 0.8);
   const col = ok ? GO : WARN;
   cg.lineMat.color.copy(col); cg.ringMat.color.copy(col);
-  cg.lineMat.opacity = 0.55 * cg.vis;
+  cg.lineMat.opacity = 0.7 * cg.vis;
   cg.ringMat.opacity = 0.9 * cg.vis;
   cg.winMat.color.copy(col);
   cg.winMat.opacity = 0.8 * cg.vis;

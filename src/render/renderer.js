@@ -186,7 +186,7 @@ export class GameRenderer {
     if (src.gimbal) model.plume.rotation.set(src.gimbal.z * 0.5, 0, -src.gimbal.x * 0.5);
     else model.plume.rotation.set(0, 0, 0);
     const thr = src.lit ? src.throttle : 0;
-    model.light.intensity = src.lit ? (model.kind === 'booster' ? 5000 : 3500) * thr * (active > 6 ? 1.6 : 1) : 0;
+    model.light.intensity = src.lit ? (model.kind === 'booster' ? 2600 : 1900) * thr * (active > 6 ? 1.8 : 1) : 0;
     // nozzle interiors glow for running engines
     const eg = model.engines;
     const on = (k, need) => { if (eg[k]) eg[k].glow.material.opacity = src.lit && active >= need ? 0.35 + 0.65 * thr : 0; };
@@ -276,8 +276,8 @@ export class GameRenderer {
     } else if (t < INTRO_LIFTOFF + 4.2) {
       // B: liftoff, low and close by the pad, tilting up as the stack clears the tower.
       const tt = t - INTRO_LIFTOFF;
-      pos = V(118, 3.5, 168);
-      const pts = [bBot.clone().add(V(0, -6, 0)), sTop, V(-18, 150, 0), V(0, 20, 0)];
+      pos = V(190, 4, 290);
+      const pts = [bBot.clone().add(V(0, -6, 0)), sTop, V(-18, 150, 0), V(0, 10, 0)];
       const fr = this._frame(pos, pts, aspect);
       target = pos.clone().add(fr.dir);
       fov = clamp(fr.fov * 1.12, 20, 62);
@@ -468,7 +468,7 @@ export class GameRenderer {
   // After a catch: venting from the upper hull as the vehicle safes itself.
   _caughtEffects(v, dt) {
     this.catchFxT += dt;
-    const rate = Math.max(0, 1 - this.catchFxT / 9) * 26;
+    const rate = Math.max(0, 1 - this.catchFxT / 8) * 16;
     this.emitAcc.vent += dt * rate;
     const ax = bodyAxis(v);
     while (this.emitAcc.vent > 1) {
@@ -478,7 +478,7 @@ export class GameRenderer {
       this.smoke.emit({
         x: v.pos.x + ax.x * d + Math.cos(a) * v.spec.radius, y: v.pos.y + ax.y * d, z: v.pos.z + Math.sin(a) * v.spec.radius,
         vx: Math.cos(a) * 9, vy: 2 + Math.random() * 3, vz: Math.sin(a) * 9,
-        s0: 3, s1: 20 + Math.random() * 10, max: 3 + Math.random() * 2, drag: 0.8, a: 0.5, r: 0.96, g: 0.97, b: 1, lift: 1.5,
+        s0: 2, s1: 9 + Math.random() * 6, max: 2.2 + Math.random() * 1.5, drag: 1.0, a: 0.42, r: 0.96, g: 0.97, b: 1, lift: 1.2,
       });
     }
   }
@@ -524,17 +524,17 @@ export class GameRenderer {
   }
 
   _launchSmoke(intro, dt) {
-    this.emitAcc.launch += dt * 260 * intro.smoke;
+    this.emitAcc.launch += dt * 170 * intro.smoke;
     const sunK = 0.9;
     while (this.emitAcc.launch > 1) {
       this.emitAcc.launch -= 1;
       const a = Math.random() * Math.PI * 2;
-      const sp = 30 + Math.random() * 60;
+      const sp = 22 + Math.random() * 40;
       const steam = Math.random() > 0.4;
       this.smoke.emit({
-        x: Math.cos(a) * 9, y: 2 + Math.random() * 10, z: Math.sin(a) * 9,
-        vx: Math.cos(a) * sp, vy: 3 + Math.random() * 16, vz: Math.sin(a) * sp,
-        s0: 12, s1: 70 + Math.random() * 60, max: 7 + Math.random() * 5, drag: 0.55, a: steam ? 0.6 : 0.5,
+        x: Math.cos(a) * 9, y: 2 + Math.random() * 8, z: Math.sin(a) * 9,
+        vx: Math.cos(a) * sp, vy: 2 + Math.random() * 12, vz: Math.sin(a) * sp,
+        s0: 10, s1: 45 + Math.random() * 40, max: 6 + Math.random() * 4, drag: 0.7, a: steam ? 0.42 : 0.34,
         r: (steam ? 0.97 : 0.86) * sunK, g: (steam ? 0.97 : 0.82) * sunK, b: (steam ? 0.98 : 0.76) * sunK, lift: 2.5,
       });
     }

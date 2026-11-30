@@ -7,7 +7,8 @@ The renderer only reads game state; flight, catch and mission logic live in `src
 - `src/render/renderer.js` → `GameRenderer.render(game, view, dt)` is called once per frame from `src/main.js`.
   - `game` is the `Game` instance (`src/sim/mission.js`).
   - `view.camera` is `'follow'` or `'tower'` (toggled with C in `main.js`; camera choice never touches flight state).
-- Scene construction: `environment.js` (sky, sun, coast, ocean, clouds, IBL), `site.js` (tower, chopsticks, launch mount, pad), `vehicles.js` (Super Heavy and Starship V3 models), `effects.js` (plumes, glow, particles), `textures.js` (procedural canvas textures), `post.js` (bloom / webcast grade).
+- Scene construction: `environment.js` (altitude-aware sky, haze, sun, procedural coastline, ocean, clouds, reflection maps), `site.js` (tower, carriage, chopsticks, launch mount, pad, tank farm), `vehicles.js` (Super Heavy V3 and Starship V3 models, reentry-heating shader), `effects.js` (plumes, plasma sheath, vapour collar, particles), `catch.js` (final-approach catch guide), `textures.js` (procedural canvas textures), `post.js` (bloom and broadcast grade).
+- Cameras live in `renderer.js`: `_introCamera()` (the liftoff and separation shot plan), `_flightCamera()` (follow and tower cameras). Camera smoothing, particles and effect timers are renderer state only.
 
 ## Where the state comes from
 
@@ -18,7 +19,7 @@ The renderer only reads game state; flight, catch and mission logic live in `src
 | Grid fins (booster) | `game.vehicle.fins[0..3]` (rad, fins at +x, −z, −x, +z) | `stepVehicle()` |
 | Flaps (Starship) | `game.vehicle.flaps.{fl,fr,al,ar}` (rad, 0 = flat out, + = folded toward the leeward side) | `stepVehicle()` |
 | Engines | `game.vehicle.lit`, `.throttle` (0–1), `.gimbal.{x,z}` (rad), `.fuel` | `stepVehicle()` |
-| Reentry heating | `game.vehicle.heat` (0–1) | `stepVehicle()` |
+| Reentry heating | `game.vehicle.heat` (0–1) scaled per vehicle; glow is applied to surfaces facing `game.vehicle.vel` (direction of travel) | `stepVehicle()` |
 | Belly-flop / flip state | `game.vehicle.flipped`, `.flipping`, `.flipAutoActive` | `stepVehicle()` |
 | Crash | `game.vehicle.destroyed` (explosion is spawned once per vehicle object) | `mission.js` |
 | Arm height | `game.tower.top` (arm-top / catch-rail height) minus `game.tower.dip` (shock-absorber travel after a catch) | `src/sim/tower.js` |
@@ -34,3 +35,11 @@ The yellow catch rails (`site.js` → `buildArm`), the dashed window in the HUD 
 - World: metres, Y up. Catch point at x = 0, z = 0; tower at negative x; vehicles return from the sea at positive x.
 - Model origin: centre of the engine end, +Y toward the nose. Starship's heat shield faces local −X; flaps and catch pins sit at local ±Z.
 - Rendering never writes to `game`. Particle effects and camera smoothing keep their own state inside `GameRenderer`.
+
+## Visual notes (graphics pass)
+
+- Super Heavy V3 renders three fixed grid fins; the sim's pitch pair (`fins[1]`/`[3]`) and roll pair (`fins[0]`/`[2]`) are blended per fin by azimuth in `applyControls()`. The fins sit just above the arm tops at a catch, so they never clip the chopsticks.
+- Catch pins: the bottom face of each pin is at `spec.pinOffset`, and the top of each yellow catch rail is at `tower.top` (arm-local y = 0). At a catch, `game.tower.top - game.tower.dip` is exactly where the pins rest.
+- Booster engines in the plume: 33 during the intro ascent, 13 during the landing burn, dropping to the 3 centre engines below ~42% throttle (with hysteresis). Starship shows 3 sea-level engines in flight and all 6 in the intro.
+- The haze on every material is patched into three's fog chunks (`environment.js`) so it matches the sky's horizon at every altitude.
+- `npm run views` renders the key moments (liftoff, separation, both approaches, both captures) in both cameras into `shots/` for visual review.

@@ -157,8 +157,8 @@ export function tileTextures(seed = 3) {
     for (let col = -1; col <= cols; col++) {
       const cx = col * hw + (row % 2 ? hw / 2 : 0), cy = row * vstep;
       const roll = r();
-      const l = roll > 0.992 ? 150 + Math.floor(r() * 50) : 14 + Math.floor(r() * 20);
-      const tone = roll > 0.992 ? `rgb(${l},${l - 4},${l - 12})` : `rgb(${l},${l},${l + 3})`;
+      const l = roll > 0.997 ? 70 + Math.floor(r() * 30) : 14 + Math.floor(r() * 20);
+      const tone = roll > 0.997 ? `rgb(${l},${l - 3},${l - 8})` : `rgb(${l},${l},${l + 3})`;
       g.fillStyle = tone;
       g.beginPath();
       for (let k = 0; k < 6; k++) {
