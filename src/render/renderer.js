@@ -1,102 +1,214 @@
 // Rendering entry point. GameRenderer.render(game, view, dt) reads everything it
 // draws from the game object: vehicle pose (pos/theta/phi), grid-fin and flap
-// angles, engine state (lit/throttle/gimbal), heat, and tower arm state
-// (top/angle/dip). It never writes to game state.
+// angles, engine state (lit/throttle/gimbal), heat, velocity, and tower arm state
+// (top/angle/dip/status). It never writes to game state; camera smoothing, particles
+// and effect timers live here.
 import * as THREE from 'three';
-import { TOWER, VEHICLES, airDensity } from '../sim/constants.js';
-import { bodyAxis, pinPoint, pinHeight } from '../sim/vehicle.js';
-import { buildEnvironment, updateEnvironment } from './environment.js';
+import { TOWER, airDensity } from '../sim/constants.js';
+import { bodyAxis, pinPoint } from '../sim/vehicle.js';
+import { buildEnvironment, updateEnvironment, SUN_DIR } from './environment.js';
 import { buildSite, updateSite } from './site.js';
 import { buildBooster, buildShip, applyPose, applyControls } from './vehicles.js';
 import { updatePlume, ParticleField } from './effects.js';
+import { buildCatchGuide, updateCatchGuide, flashCatch } from './catch.js';
 
-const tmpV = new THREE.Vector3();
-const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const tmpV = V(), tmpA = V(), tmpB = V();
+const UP = V(0, 1, 0);
+const DEG = Math.PI / 180;
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const lerp = (a, b, k) => a + (b - a) * k;
+
+const INTRO_LIFTOFF = 5, INTRO_STAGING = 16.5;
+// Tower camera: on a short boom off the tower's sunlit side, above the arms.
+const TOWER_CAM = V(TOWER.faceX + 6, 141, 34);
 
 export class GameRenderer {
   constructor(canvas) {
     const r = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.maxPR = Math.min(window.devicePixelRatio || 1, 2);
+    this.pr = this.maxPR;
+    r.setPixelRatio(this.pr);
     r.toneMapping = THREE.ACESFilmicToneMapping;
-    r.toneMappingExposure = 0.92;
+    r.toneMappingExposure = 0.9;
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.shadowMap.enabled = true;
     r.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer = r;
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(45, 1, 1, 420000);
+    this.camera = new THREE.PerspectiveCamera(45, 1, 0.5, 400000);
     this.env = buildEnvironment(this.scene, r);
     this.site = buildSite(this.scene);
     this.booster = buildBooster();
     this.ship = buildShip();
     this.scene.add(this.booster.root, this.ship.root);
-    this.smoke = new ParticleField(1600);
-    this.fire = new ParticleField(700, { additive: true });
+    this.catchGuide = buildCatchGuide(this.scene);
+    this.smoke = new ParticleField(2600);
+    this.fire = new ParticleField(1400, { additive: true });
     this.scene.add(this.smoke.points, this.fire.points);
+    // camera boom on the tower (hidden while looking through it)
+    const boomMat = new THREE.MeshStandardMaterial({ color: 0x5a5f64, metalness: 0.6, roughness: 0.5 });
+    const boomLen = Math.hypot(TOWER_CAM.x - TOWER.faceX + 0.5, TOWER_CAM.z - TOWER.columnHalf);
+    this.boom = new THREE.Group();
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.6, boomLen), boomMat);
+    arm.position.set((TOWER_CAM.x + TOWER.faceX - 0.5) / 2, TOWER_CAM.y + 0.6, (TOWER_CAM.z + TOWER.columnHalf) / 2);
+    arm.rotation.y = Math.atan2(TOWER_CAM.x - TOWER.faceX + 0.5, TOWER_CAM.z - TOWER.columnHalf);
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.8, 1.4), boomMat);
+    housing.position.copy(TOWER_CAM);
+    this.boom.add(arm, housing);
+    this.boom.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+    this.scene.add(this.boom);
+
     this.time = 0;
-    this.cam = { offset: null, fov: 45, mode: null };
+    this.cam = { offset: null, fov: 45, mode: null, look: null, shake: 0 };
     this.explodedFor = null;
-    this.emitAcc = 0;
+    this.emitAcc = { ground: 0, launch: 0, wake: 0, vent: 0, vapor: 0 };
+    this.lastStatus = null;
+    this.lastVehicle = null;
+    this.engineMode = { booster: 3 };
+    this.perf = { acc: 0, n: 0, ema: 16, lastAdjust: 0, lastNow: 0 };
+    this.fixedPR = null;
     this.resize();
     window.addEventListener('resize', () => this.resize());
   }
 
   resize() {
     const w = window.innerWidth || 800, h = window.innerHeight || 600;
+    this.renderer.setPixelRatio(this.fixedPR || this.pr);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
 
+  /** Fix the pixel ratio (tests/screenshots) or pass null to return to adaptive resolution. */
+  setFixedPixelRatio(pr) { this.fixedPR = pr; this.resize(); }
+
+  stats() {
+    const info = this.renderer.info;
+    return { pixelRatio: this.fixedPR || this.pr, frameMs: +this.perf.ema.toFixed(1), calls: info.render.calls, triangles: info.render.triangles, smoke: this.smoke.live, fire: this.fire.live };
+  }
+
+  // Keep the Artifact responsive: lower the resolution when frames run long, raise it when there is headroom.
+  _adaptResolution() {
+    const now = performance.now();
+    const p = this.perf;
+    if (p.lastNow) {
+      const ms = Math.min(100, now - p.lastNow);
+      p.ema += (ms - p.ema) * 0.05;
+    }
+    p.lastNow = now;
+    if (this.fixedPR || document.hidden || now - p.lastAdjust < 1500) return;
+    let next = this.pr;
+    if (p.ema > 24 && this.pr > 0.75) next = Math.max(0.75, this.pr - 0.25);
+    else if (p.ema < 13 && this.pr < this.maxPR) next = Math.min(this.maxPR, this.pr + 0.25);
+    if (next !== this.pr) { this.pr = next; this.resize(); p.lastAdjust = now; p.ema = 16; }
+  }
+
   render(game, view, dt) {
+    this._adaptResolution();
     this.time += dt;
     const t = this.time;
     updateSite(this.site, game.tower);
+    this.boom.visible = !(view.camera === 'tower' && !game.intro && game.phase !== 'interlude');
 
-    let focus;
+    let focus, shadowSpan = 150;
     const intro = game.intro;
+    let activeModel = null;
     if (intro) {
-      this._poseFrom(this.booster, intro.booster, 1, t);
-      this._poseFrom(this.ship, intro.ship, 1, t);
       this.booster.root.visible = this.ship.root.visible = true;
+      const bActive = intro.t < INTRO_STAGING ? 33 : 13;
+      this._poseFrom(this.booster, intro.booster, airDensity(intro.booster.pos.y), t, bActive, null);
+      this._poseFrom(this.ship, intro.ship, airDensity(intro.ship.pos.y), t, 6, null);
       if (intro.smoke > 0) this._launchSmoke(intro, dt);
       if (intro.flash > 0) this._stagingFlash(intro, dt);
-      const c = intro.camera;
-      this.camera.position.set(c.pos.x, c.pos.y, c.pos.z);
-      this.camera.lookAt(c.target.x, c.target.y, c.target.z);
+      const c = this._introCamera(intro, dt);
+      this.camera.position.copy(c.pos);
+      this.camera.lookAt(c.target);
       this._setFov(c.fov, 1);
       this.cam.offset = null;
-      focus = c.target;
+      focus = c.focus;
+      shadowSpan = c.shadowSpan;
+      this.catchGuide.group.visible = false;
     } else {
       const v = game.vehicle;
       const active = v.kind === 'booster' ? this.booster : this.ship;
       const other = v.kind === 'booster' ? this.ship : this.booster;
+      activeModel = active;
       other.root.visible = false;
       active.root.visible = !v.destroyed;
-      this._poseFrom(active, v, airDensity(v.pos.y), t);
+      if (this.lastVehicle !== v) { this.lastVehicle = v; this.lastStatus = null; this.smoke.clear(); this.fire.clear(); this.engineMode.booster = 3; }
+      const n = v.kind === 'booster' ? this._boosterEngines(v) : 3;
+      this._poseFrom(active, v, airDensity(v.pos.y), t, n, v);
       if (v.destroyed && this.explodedFor !== v) { this.explodedFor = v; this._explode(v); }
-      if (!v.destroyed) this._groundEffects(v, dt);
-      focus = this._flightCamera(game, view, dt);
+      if (!v.destroyed) { this._groundEffects(v, dt); this._flightEffects(active, v, dt, game); }
+      if (game.tower.status === 'caught' && this.lastStatus !== 'caught' && this.lastStatus !== null) this._catchContact(active, v, game);
+      this.lastStatus = game.tower.status;
+      const cf = this._flightCamera(game, view, dt);
+      focus = cf.focus; shadowSpan = cf.span;
+      updateCatchGuide(this.catchGuide, this.site, active, game, dt);
     }
+    if (intro) { this.catchGuide.vis = 0; }
     this.smoke.update(dt);
     this.fire.update(dt);
-    updateEnvironment(this.env, focus, t, this.camera.position.y);
-    // Keep depth precision where the action is.
+    this._snapShadow(focus, shadowSpan);
+    updateEnvironment(this.env, tmpA, t, this.camera.position, shadowSpan);
+    // Depth precision where the action is.
     const nd = this.camera.position.distanceTo(tmpV.set(focus.x, focus.y, focus.z));
-    this.camera.near = Math.min(20, Math.max(0.6, nd * 0.004));
+    this.camera.near = clamp(nd * 0.008, 0.4, 30);
     this.camera.updateProjectionMatrix();
     this.renderer.render(this.scene, this.camera);
+    void activeModel;
   }
 
-  _poseFrom(model, src, density, t) {
+  // Booster landing burn uses 13 engines, dropping to the 3 centre engines at low throttle.
+  _boosterEngines(v) {
+    const m = this.engineMode;
+    if (m.booster === 13 && v.throttle < 0.42) m.booster = 3;
+    else if (m.booster === 3 && v.throttle > 0.58) m.booster = 13;
+    return m.booster;
+  }
+
+  _poseFrom(model, src, density, t, active, v) {
     applyPose(model, src.pos, src.theta, src.phi);
     applyControls(model, src);
-    updatePlume(model.plume, src.throttle, src.lit, density, t, model.kind === 'ship' ? 0.8 : 1);
+    updatePlume(model.plume, src.throttle, src.lit, density, t, active);
     if (src.gimbal) model.plume.rotation.set(src.gimbal.z * 0.5, 0, -src.gimbal.x * 0.5);
-    model.light.intensity = src.lit ? 2500 * src.throttle : 0;
-    model.glow.material.uniforms.uIntensity.value = (src.heat || 0) * 1.3;
-    model.glow.material.uniforms.uTime.value = t;
-    model.glow.visible = (src.heat || 0) > 0.01;
+    else model.plume.rotation.set(0, 0, 0);
+    const thr = src.lit ? src.throttle : 0;
+    model.light.intensity = src.lit ? (model.kind === 'booster' ? 5000 : 3500) * thr * (active > 6 ? 1.6 : 1) : 0;
+    // nozzle interiors glow for running engines
+    const eg = model.engines;
+    const on = (k, need) => { if (eg[k]) eg[k].glow.material.opacity = src.lit && active >= need ? 0.35 + 0.65 * thr : 0; };
+    if (model.kind === 'booster') { on('centre', 3); on('inner', 13); on('outer', 33); } else { on('sl', 3); on('vac', 6); }
+    // reentry heating, from the sim's heat value and direction of travel
+    const hu = model.heat;
+    let vh = 0;
+    if (v) {
+      const sp = Math.hypot(v.vel.x, v.vel.y, v.vel.z);
+      if (sp > 1) hu.uFlow.value.set(v.vel.x / sp, v.vel.y / sp, v.vel.z / sp);
+      vh = model.kind === 'ship' ? Math.min(1, (v.heat || 0) * 2.8) : Math.min(0.6, (v.heat || 0) * 0.9);
+    }
+    hu.uHeat.value = vh;
+    hu.uHeatTime.value = t;
+    const gm = model.glow.material.uniforms;
+    gm.uIntensity.value = model.kind === 'ship' ? vh * 1.0 : vh * 0.35;
+    gm.uTime.value = t;
+    gm.uFlow.value.copy(hu.uFlow.value);
+    gm.uBottom.value = model.kind === 'booster' ? 1 : 0;
+    model.glow.visible = gm.uIntensity.value > 0.01;
+    if (model.vapor) {
+      let f = 0;
+      if (v) {
+        const sp = Math.hypot(v.vel.x, v.vel.y, v.vel.z);
+        const a = Math.max(295, 340 - 0.0041 * v.pos.y);
+        const mach = sp / a;
+        f = Math.exp(-Math.pow((mach - 1.0) / 0.13, 2)) * clamp(density * 2.2, 0, 1);
+      }
+      model.vapor.material.uniforms.uIntensity.value = f;
+      model.vapor.material.uniforms.uTime.value = t;
+      model.vapor.visible = f > 0.02;
+    }
   }
 
   _setFov(f, k) {
@@ -104,153 +216,338 @@ export class GameRenderer {
     this.camera.fov = this.cam.fov;
   }
 
+  /** Point the camera from pos so all pts fit; returns { dir, fov } (vertical fov, degrees). */
+  _frame(pos, pts, aspect) {
+    const dir = V();
+    for (const p of pts) dir.add(tmpV.subVectors(p, pos).normalize());
+    dir.normalize();
+    let hv = 0, hh = 0;
+    for (let iter = 0; iter < 3; iter++) {
+      const right = V().crossVectors(dir, UP).normalize();
+      const up = V().crossVectors(right, dir).normalize();
+      let y0 = Infinity, y1 = -Infinity, p0 = Infinity, p1 = -Infinity;
+      for (const p of pts) {
+        tmpV.subVectors(p, pos);
+        const f = Math.max(1e-3, tmpV.dot(dir));
+        const yaw = Math.atan2(tmpV.dot(right), f), pit = Math.atan2(tmpV.dot(up), f);
+        y0 = Math.min(y0, yaw); y1 = Math.max(y1, yaw); p0 = Math.min(p0, pit); p1 = Math.max(p1, pit);
+      }
+      const yc = (y0 + y1) / 2, pc = (p0 + p1) / 2;
+      hh = (y1 - y0) / 2; hv = (p1 - p0) / 2;
+      dir.applyAxisAngle(up, -yc);
+      const right2 = V().crossVectors(dir, UP).normalize();
+      dir.applyAxisAngle(right2, pc).normalize();
+    }
+    const half = Math.max(hv, Math.atan(Math.tan(hh) / aspect));
+    return { dir, fov: (2 * half) / DEG };
+  }
+
+  // ---------------------------------------------------------------- intro director
+
+  _introCamera(intro, dt) {
+    const t = intro.t;
+    const b = intro.booster, s = intro.ship;
+    const ax = (o) => ({ x: -Math.sin(o.theta), y: Math.cos(o.theta) });
+    const bAx = ax(b), sAx = ax(s);
+    const bBot = V(b.pos.x, b.pos.y, 0), bTop = V(b.pos.x + bAx.x * 71, b.pos.y + bAx.y * 71, 0);
+    const sBot = V(s.pos.x, s.pos.y, 0), sTop = V(s.pos.x + sAx.x * 52, s.pos.y + sAx.y * 52, 0);
+    const aspect = this.camera.aspect;
+    const stackMid = V().addVectors(bBot, sTop).multiplyScalar(0.5);
+    let pos, target, fov, focus = stackMid, shadowSpan = 160;
+    const shake = (amp) => V((Math.sin(t * 37) + Math.sin(t * 23.3)) * amp, (Math.sin(t * 41.7) + Math.sin(t * 29.1)) * amp, 0);
+    if (t < INTRO_LIFTOFF) {
+      // A: establishing shot from the beach: full stack, tower and tank farm, slow push-in.
+      const k = smoothstep(0, INTRO_LIFTOFF, t);
+      pos = V(300 - 40 * k, 6, 560 - 60 * k);
+      target = V(-8, 74, 0);
+      fov = this._frame(pos, [V(0, 0, 0), V(0, 152, 0), V(-23, 160, 0), V(-25, 0, 40)], aspect).fov * 1.25;
+      if (t > 2.4) pos.add(shake(0.06 * smoothstep(2.4, 4.6, t)));
+      focus = V(-10, 60, 0);
+    } else if (t < INTRO_LIFTOFF + 4.2) {
+      // B: liftoff, low and close by the pad, tilting up as the stack clears the tower.
+      const tt = t - INTRO_LIFTOFF;
+      pos = V(118, 3.5, 168);
+      const pts = [bBot.clone().add(V(0, -6, 0)), sTop, V(-18, 150, 0), V(0, 20, 0)];
+      const fr = this._frame(pos, pts, aspect);
+      target = pos.clone().add(fr.dir);
+      fov = clamp(fr.fov * 1.12, 20, 62);
+      pos.add(shake(0.18 * (1 - tt / 4.2)));
+      focus = V(0, 60, 0);
+    } else if (t < INTRO_STAGING) {
+      // C: long-lens tracking shot from far down the coast, the plume trailing the stack.
+      pos = V(1250, 12, 1650);
+      const pts = [bBot.clone().add(V(-bAx.x * 50, -bAx.y * 50, 0)), sTop];
+      const fr = this._frame(pos, pts, aspect);
+      target = pos.clone().add(fr.dir);
+      fov = clamp(fr.fov * 1.35, 1.2, 40);
+      focus = stackMid;
+      shadowSpan = 110;
+    } else if (t < INTRO_STAGING + 6.2) {
+      // D: side-on to the flight path for hot staging, so the separation reads left/right.
+      const anchor = this._stageAnchor || (this._stageAnchor = bTop.clone());
+      pos = V(anchor.x - 40, anchor.y - 70, 360);
+      const pts = [bBot, bTop, sBot, sTop];
+      const fr = this._frame(pos, pts, aspect);
+      target = pos.clone().add(fr.dir);
+      const want = clamp(fr.fov * 1.45, 16, 70);
+      this._stageFov = this._stageFov ? this._stageFov + (want - this._stageFov) * Math.min(1, dt * 2.5) : want;
+      fov = this._stageFov;
+      focus = V().addVectors(bTop, sBot).multiplyScalar(0.5);
+      shadowSpan = 140;
+    } else {
+      // E: chase Super Heavy through its flip toward home.
+      const bc = V(b.pos.x + bAx.x * 35, b.pos.y + bAx.y * 35, 0);
+      pos = bc.clone().add(V(70, 18, 175));
+      const fr = this._frame(pos, [bBot, bTop], aspect);
+      target = pos.clone().add(fr.dir);
+      fov = clamp(fr.fov * 1.6, 20, 55);
+      focus = bc;
+      shadowSpan = 60;
+    }
+    if (t < INTRO_STAGING) { this._stageAnchor = null; this._stageFov = null; }
+    return { pos, target, fov, focus, shadowSpan };
+  }
+
+  // ---------------------------------------------------------------- flight cameras
+
   _flightCamera(game, view, dt) {
     const v = game.vehicle;
     const ax = bodyAxis(v);
     const H = v.spec.height;
-    const center = { x: v.pos.x + ax.x * H * 0.5, y: v.pos.y + ax.y * H * 0.5, z: v.pos.z + ax.z * H * 0.5 };
-    const catchPt = { x: TOWER.catchX, y: game.tower.top, z: 0 };
+    const center = V(v.pos.x + ax.x * H * 0.5, v.pos.y + ax.y * H * 0.5, v.pos.z + ax.z * H * 0.5);
+    const bottom = V(v.pos.x, v.pos.y, v.pos.z);
+    const topP = V(v.pos.x + ax.x * H, v.pos.y + ax.y * H, v.pos.z + ax.z * H);
+    const top = game.tower.top - game.tower.dip;
+    const catchPt = V(TOWER.catchX, top, 0);
     const pp = pinPoint(v);
-    const dCatch = Math.hypot(pp.x - catchPt.x, pp.y - catchPt.y, pp.z - catchPt.z);
     const switched = this.cam.mode !== view.camera;
     this.cam.mode = view.camera;
+    const aspect = this.camera.aspect;
 
     if (game.phase === 'interlude') {
-      const a = t0(this.time) * 0.05;
-      this.camera.position.set(TOWER.catchX + Math.cos(a) * 260, 60, Math.sin(a) * 260 + 40);
-      this.camera.lookAt(-6, 80, 0);
-      this._setFov(40, 1);
-      return { x: 0, y: 60, z: 0 };
+      const a = this.time * 0.06 + 0.6;
+      this.camera.position.set(Math.cos(a) * 300 - 10, 70, Math.sin(a) * 300 + 40);
+      this.camera.lookAt(-10, 82, 0);
+      this._setFov(34, 1);
+      return { focus: V(-10, 60, 0), span: 150 };
     }
 
     const horiz = Math.hypot(pp.x - catchPt.x, pp.z);
     const hPins = pp.y - catchPt.y;
+    const dCatch = Math.hypot(horiz, hPins);
+    // Shadow focus: the whole tower and the vehicle once close; the vehicle alone up high.
+    const nearTower = smoothstep(900, 350, dCatch);
+    const shadow = nearTower > 0.5
+      ? { focus: V(-8, clamp(center.y * 0.5, 50, 110), 0), span: 155 }
+      : { focus: center, span: H * 0.85 + 15 };
+
     if (view.camera === 'tower') {
-      // Webcast-style camera on a boom at the top of the tower, looking out over the arms.
-      const cp = new THREE.Vector3(TOWER.faceX - 1, TOWER.height + 14, 7);
+      // Webcast shot from the tower boom: long lens out to sea, then a wide two-shot of the
+      // vehicle and both arms (with the carriage) as it comes into the gap.
+      const cp = TOWER_CAM.clone();
       this.camera.position.copy(cp);
-      const dist = cp.distanceTo(tmpV.set(center.x, center.y, center.z));
-      // Far away: long lens that keeps the vehicle a readable size.
-      const farFov = THREE.MathUtils.radToDeg(2 * Math.atan((H * 1.6) / Math.max(1, dist)));
-      // Final approach: frame the vehicle together with both arms and the catch rails.
-      const near = smoothstep(150, 70, hPins) * smoothstep(260, 110, horiz);
-      const look = new THREE.Vector3(center.x, center.y, center.z);
-      let nearFov = farFov;
-      if (near > 0) {
-        const tipX = TOWER.faceX + TOWER.armLength;
-        const pts = [
-          new THREE.Vector3(v.pos.x, v.pos.y, v.pos.z),
-          new THREE.Vector3(v.pos.x + ax.x * H, v.pos.y + ax.y * H, v.pos.z + ax.z * H),
-          new THREE.Vector3(tipX, game.tower.top - 4, 9),
-          new THREE.Vector3(tipX, game.tower.top - 4, -9),
-          new THREE.Vector3(TOWER.faceX + 4, game.tower.top - 4, 0),
-        ];
-        const ctr = new THREE.Vector3();
-        pts.forEach((p) => ctr.add(p));
-        ctr.multiplyScalar(1 / pts.length);
-        const dir = ctr.clone().sub(cp).normalize();
-        let maxA = 0;
-        for (const p of pts) maxA = Math.max(maxA, dir.angleTo(p.clone().sub(cp).normalize()));
-        nearFov = THREE.MathUtils.radToDeg(maxA * 2) * 1.12 + 4;
-        look.lerp(ctr, near);
-      }
-      const fov = THREE.MathUtils.clamp(farFov * (1 - near) + nearFov * near, 1.2, 88);
-      this.camera.lookAt(look);
-      this._setFov(fov, switched ? 1 : 1 - Math.exp(-dt * 4));
-      return near > 0.5 ? catchPt : center;
+      const lead = V(v.vel.x, v.vel.y, v.vel.z).multiplyScalar(0.25);
+      if (lead.length() > 25) lead.setLength(25);
+      const vPts = [bottom.clone().add(lead), topP.clone().add(lead)];
+      if (v.lit) vPts.push(bottom.clone().add(V(-ax.x, -ax.y, -ax.z).multiplyScalar(18)));
+      const fv = this._frame(cp, vPts, aspect);
+      const fvFov = clamp(fv.fov * 1.9 + 0.8, 1.2, 60);
+      const tipX = TOWER.faceX + TOWER.armLength;
+      const tPts = [...vPts,
+        V(tipX * 0.96, top, 9), V(tipX * 0.96, top, -9), V(TOWER.faceX + 1, top - 4, 7.5), V(TOWER.faceX + 1, top - 4, -7.5), V(TOWER.faceX - 2, top + 3, 0)];
+      const fa = this._frame(cp, tPts, aspect);
+      const faFov = fa.fov * 1.12 + 3;
+      const nearW = smoothstep(800, 220, dCatch);
+      const maxFov = 72;
+      const sAll = nearW * clamp((maxFov - fvFov) / Math.max(1e-3, faFov - fvFov), 0, 1);
+      const dir = fv.dir.clone().lerp(fa.dir, sAll).normalize();
+      const fov = clamp(lerp(fvFov, faFov, sAll), 1.2, maxFov);
+      this.camera.lookAt(tmpV.copy(cp).add(dir));
+      // zoom like an operator: widen quickly, tighten gently
+      const k = fov > this.cam.fov ? 1 - Math.exp(-dt * 9) : 1 - Math.exp(-dt * 2.2);
+      this._setFov(fov, switched ? 1 : k);
+      return shadow;
     }
 
-    // Follow camera: behind the vehicle on the sea side, so W pushes it into the screen.
-    // In the final approach it drops toward arm height so the gap stays in view.
-    const nearT = smoothstep(260, 80, horiz) * smoothstep(400, 120, hPins);
-    const dist = (H * 1.9 + 30) * (1 - 0.15 * nearT);
-    const dir = new THREE.Vector3(1, 0.24, 0.36).normalize();
-    const want = dir.multiplyScalar(dist);
-    // target height for the camera during the final approach: a little above the arms
-    const lowY = (game.tower.top + 18) - center.y;
-    want.y = want.y * (1 - nearT) + Math.min(want.y, lowY) * nearT;
+    // Follow camera: behind the vehicle on the sea side and a little to the right, so W pushes
+    // it into the screen and D slides it right. Horizon stays level so tilt reads against it.
+    // Belly-first, swing a little wider so Starship's profile and flaps read; on final
+    // approach climb above the arms so the gap between them opens up like a "U".
+    const belly = v.kind === 'ship' && !v.flipped;
+    const nearT = smoothstep(300, 90, horiz) * smoothstep(420, 120, hPins);
+    const bellyK = this._bellyK = lerp(this._bellyK ?? (belly ? 1 : 0), belly ? 1 : 0, 1 - Math.exp(-dt * 0.8));
+    const dist = lerp(H * 2.0 + 36, H * 1.55 + 34, nearT);
+    const az = lerp(26 + 12 * bellyK, 24, nearT) * DEG;
+    const el = lerp(13 - 6 * bellyK, 30, nearT) * DEG;
+    const want = V(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)).multiplyScalar(dist);
     if (!this.cam.offset || switched) this.cam.offset = want.clone();
-    this.cam.offset.lerp(want, 1 - Math.exp(-dt * 2.5));
-    const pos = new THREE.Vector3(center.x, center.y, center.z).add(this.cam.offset);
+    this.cam.offset.lerp(want, 1 - Math.exp(-dt * 3));
+    const pos = center.clone().add(this.cam.offset);
     pos.y = Math.max(pos.y, 4);
     this.camera.position.copy(pos);
-    const look = new THREE.Vector3(center.x, center.y, center.z);
-    look.lerp(new THREE.Vector3(catchPt.x, catchPt.y - 6, catchPt.z), 0.45 * nearT);
+    const look = center.clone().lerp(V(catchPt.x, catchPt.y - 2, catchPt.z), 0.5 * nearT);
     this.camera.lookAt(look);
-    this._setFov(42 + 8 * nearT, switched ? 1 : 1 - Math.exp(-dt * 4));
-    return center;
+    const fitFov = (2 * Math.atan((H * 0.72) / dist)) / DEG;
+    this._setFov(Math.max(40 + 6 * nearT, fitFov), switched ? 1 : 1 - Math.exp(-dt * 4));
+    return shadow;
+  }
+
+  // Snap the shadow focus to the shadow-map texel grid so shadows don't shimmer as it moves.
+  _snapShadow(focus, span) {
+    const f = tmpA.set(focus.x, focus.y, focus.z);
+    const fwd = tmpB.copy(SUN_DIR).negate();
+    const right = V().crossVectors(fwd, UP).normalize();
+    const up = V().crossVectors(right, fwd).normalize();
+    const texel = (2 * span) / 2048;
+    const pr = f.dot(right), pu = f.dot(up);
+    f.addScaledVector(right, Math.round(pr / texel) * texel - pr);
+    f.addScaledVector(up, Math.round(pu / texel) * texel - pu);
+  }
+
+  // ---------------------------------------------------------------- effects
+
+  _flightEffects(model, v, dt, game) {
+    const ax = bodyAxis(v);
+    const H = v.spec.height;
+    const sp = Math.hypot(v.vel.x, v.vel.y, v.vel.z);
+    const vh = model.heat.uHeat.value;
+    const warp = game.timeWarp || 1;
+    // plasma wake streaming off the windward side
+    if (vh > 0.08) {
+      this.emitAcc.wake += dt * 160 * vh;
+      const n = model.kind === 'ship' ? ax : null;
+      while (this.emitAcc.wake > 1) {
+        this.emitAcc.wake -= 1;
+        const d = model.kind === 'ship' ? Math.random() * H : Math.random() * 8;
+        const fx = v.vel.x / sp, fy = v.vel.y / sp, fz = v.vel.z / sp;
+        const off = model.kind === 'ship' ? 4.6 : 4.8;
+        const lat = (Math.random() - 0.5) * 2;
+        // windward point: along the axis, pushed toward the flow
+        const px = v.pos.x + ax.x * d + fx * off + lat * (n ? 0 : 1), py = v.pos.y + ax.y * d + fy * off, pz = v.pos.z + ax.z * d + fz * off + lat * 2;
+        this.fire.emit({
+          x: px, y: py, z: pz, vx: -fx * 20 + (Math.random() - 0.5) * 10, vy: -fy * 20 + (Math.random() - 0.5) * 10, vz: -fz * 20 + (Math.random() - 0.5) * 10,
+          s0: 5, s1: 16, max: 0.35 / Math.sqrt(warp) + Math.random() * 0.25, drag: 0.5, a: 0.55 * vh, r: 1, g: 0.42, b: 0.14, cool: 1.3,
+        });
+      }
+    }
+    // booster: vents and boil-off trailing from the top
+    if (model.kind === 'booster') {
+      this.emitAcc.vent += dt * 7;
+      while (this.emitAcc.vent > 1) {
+        this.emitAcc.vent -= 1;
+        const s = Math.random() > 0.5 ? 1 : -1;
+        this.smoke.emit({
+          x: v.pos.x + ax.x * (H - 1) + s * 2, y: v.pos.y + ax.y * (H - 1), z: v.pos.z + ax.z * (H - 1) + s * 3.5,
+          vx: (Math.random() - 0.5) * 4, vy: 2, vz: s * 5,
+          s0: 2, s1: 14, max: 2.5, drag: 0.4, a: 0.5, r: 0.95, g: 0.96, b: 0.98, ground: 0.5,
+        });
+      }
+    }
   }
 
   _groundEffects(v, dt) {
     if (!v.lit) return;
     const alt = v.pos.y;
-    if (alt > 170) return;
-    const k = v.throttle * (1 - alt / 170);
-    this.emitAcc += dt * 140 * k;
-    while (this.emitAcc > 1) {
-      this.emitAcc -= 1;
+    const plumeReach = 18 + 55 * v.throttle;
+    const overMount = Math.hypot(v.pos.x, v.pos.z) < TOWER.mount.radius + 5;
+    const gy = overMount ? TOWER.mount.height : 0.5;
+    const gap = alt - gy;
+    if (gap > plumeReach + 40) return;
+    const k = v.throttle * clamp(1 - (gap - plumeReach * 0.5) / (plumeReach + 40), 0, 1);
+    this.emitAcc.ground += dt * 120 * k;
+    while (this.emitAcc.ground > 1) {
+      this.emitAcc.ground -= 1;
       const a = Math.random() * Math.PI * 2;
-      const sp = 25 + Math.random() * 30;
-      // Over the launch mount the exhaust spills off the table; elsewhere it hits the ground.
-      const gy = Math.hypot(v.pos.x, v.pos.z) < TOWER.mount.radius + 4 ? TOWER.mount.height : 1;
+      const sp = 22 + Math.random() * 34;
+      const r0 = overMount ? TOWER.mount.radius - 2 : 4;
       this.smoke.emit({
-        x: v.pos.x + Math.cos(a) * 4, y: gy + 1, z: v.pos.z + Math.sin(a) * 4,
-        vx: Math.cos(a) * sp, vy: 2 + Math.random() * 5, vz: Math.sin(a) * sp,
-        s0: 6, s1: 34 + Math.random() * 20, max: 4 + Math.random() * 3, drag: 0.9, a: 0.5,
-        r: 0.82, g: 0.79, b: 0.74, lift: 1.5,
+        x: v.pos.x + Math.cos(a) * r0, y: gy + 1, z: v.pos.z + Math.sin(a) * r0,
+        vx: Math.cos(a) * sp, vy: overMount ? -3 + Math.random() * 6 : 2 + Math.random() * 6, vz: Math.sin(a) * sp,
+        s0: 6, s1: 36 + Math.random() * 26, max: 4 + Math.random() * 3, drag: 0.85, a: 0.45, lift: 1.4,
+        r: 0.80, g: 0.76, b: 0.70, ground: 0.5,
       });
     }
   }
 
   _launchSmoke(intro, dt) {
-    this.emitAcc += dt * 160 * intro.smoke;
-    while (this.emitAcc > 1) {
-      this.emitAcc -= 1;
+    this.emitAcc.launch += dt * 260 * intro.smoke;
+    const sunK = 0.9;
+    while (this.emitAcc.launch > 1) {
+      this.emitAcc.launch -= 1;
       const a = Math.random() * Math.PI * 2;
-      const sp = 35 + Math.random() * 45;
+      const sp = 30 + Math.random() * 60;
+      const steam = Math.random() > 0.4;
       this.smoke.emit({
-        x: Math.cos(a) * 8, y: 4 + Math.random() * 8, z: Math.sin(a) * 8,
-        vx: Math.cos(a) * sp, vy: 4 + Math.random() * 14, vz: Math.sin(a) * sp,
-        s0: 10, s1: 60 + Math.random() * 40, max: 6 + Math.random() * 4, drag: 0.6, a: 0.55,
-        r: 0.9, g: 0.88, b: 0.85, lift: 2,
+        x: Math.cos(a) * 9, y: 2 + Math.random() * 10, z: Math.sin(a) * 9,
+        vx: Math.cos(a) * sp, vy: 3 + Math.random() * 16, vz: Math.sin(a) * sp,
+        s0: 12, s1: 70 + Math.random() * 60, max: 7 + Math.random() * 5, drag: 0.55, a: steam ? 0.6 : 0.5,
+        r: (steam ? 0.97 : 0.86) * sunK, g: (steam ? 0.97 : 0.82) * sunK, b: (steam ? 0.98 : 0.76) * sunK, lift: 2.5,
       });
+    }
+    // bright exhaust spill under the mount while the engines are at full thrust
+    if (intro.booster.lit && intro.booster.pos.y < 120) {
+      for (let i = 0; i < 4; i++) {
+        const a = Math.random() * Math.PI * 2;
+        this.fire.emit({ x: Math.cos(a) * 6, y: 3, z: Math.sin(a) * 6, vx: Math.cos(a) * 70, vy: 4, vz: Math.sin(a) * 70, s0: 8, s1: 26, max: 0.5, drag: 1.5, a: 0.5, r: 1, g: 0.6, b: 0.3, cool: 1.2 });
+      }
     }
   }
 
   _stagingFlash(intro, dt) {
-    const p = intro.ship.pos;
-    for (let i = 0; i < 6; i++) {
+    const s = intro.ship, b = intro.booster;
+    const p = { x: (s.pos.x + b.pos.x - Math.sin(b.theta) * 71) / 2, y: (s.pos.y + b.pos.y + Math.cos(b.theta) * 71) / 2, z: 0 };
+    const n = Math.ceil(10 * intro.flash);
+    for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
       this.fire.emit({
         x: p.x, y: p.y, z: p.z,
-        vx: Math.cos(a) * 60, vy: (Math.random() - 0.6) * 30, vz: Math.sin(a) * 60,
-        s0: 6, s1: 30, max: 0.8, drag: 1.2, a: intro.flash, r: 1, g: 0.6, b: 0.3,
+        vx: Math.cos(a) * 70, vy: (Math.random() - 0.5) * 30, vz: Math.sin(a) * 70,
+        s0: 8, s1: 36, max: 0.9, drag: 1.2, a: intro.flash, r: 1, g: 0.6, b: 0.28, cool: 1,
       });
     }
+    for (let i = 0; i < 3; i++) {
+      const a = Math.random() * Math.PI * 2;
+      this.smoke.emit({ x: p.x, y: p.y, z: p.z, vx: Math.cos(a) * 30, vy: (Math.random() - 0.5) * 12, vz: Math.sin(a) * 30, s0: 8, s1: 45, max: 4, drag: 0.6, a: 0.35 * intro.flash, r: 0.9, g: 0.88, b: 0.85 });
+    }
+  }
+
+  _catchContact(model, v, game) {
+    flashCatch(this.catchGuide);
+    model.root.updateMatrixWorld();
+    for (const s of [1, -1]) {
+      const w = V(0, v.spec.pinOffset, s * (v.spec.radius + TOWER.pinReach * 0.5)).applyMatrix4(model.root.matrixWorld);
+      for (let i = 0; i < 26; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 6 + Math.random() * 16;
+        this.fire.emit({ x: w.x, y: w.y + 0.1, z: w.z, vx: Math.cos(a) * sp, vy: 2 + Math.random() * 8, vz: Math.sin(a) * sp, s0: 0.5, s1: 0.2, max: 0.35 + Math.random() * 0.4, drag: 1.5, a: 1, r: 1, g: 0.8, b: 0.45, lift: -14 });
+      }
+      for (let i = 0; i < 6; i++) {
+        this.smoke.emit({ x: w.x + (Math.random() - 0.5) * 2, y: w.y, z: w.z + (Math.random() - 0.5) * 2, vx: (Math.random() - 0.5) * 3, vy: 1 + Math.random() * 2, vz: s * (1 + Math.random() * 2), s0: 1.5, s1: 6, max: 2.2, drag: 0.8, a: 0.45, r: 0.75, g: 0.73, b: 0.7 });
+      }
+    }
+    void game;
   }
 
   _explode(v) {
     const ax = bodyAxis(v);
     const c = { x: v.pos.x + ax.x * v.spec.height * 0.4, y: Math.max(3, v.pos.y + ax.y * v.spec.height * 0.4), z: v.pos.z + ax.z * v.spec.height * 0.4 };
-    for (let i = 0; i < 260; i++) {
+    for (let i = 0; i < 420; i++) {
       const a = Math.random() * Math.PI * 2, b = Math.acos(Math.random() * 2 - 1);
-      const sp = 20 + Math.random() * 70;
+      const sp = 20 + Math.random() * 80;
       this.fire.emit({
         x: c.x, y: c.y, z: c.z,
         vx: Math.sin(b) * Math.cos(a) * sp, vy: Math.abs(Math.cos(b)) * sp * 0.8, vz: Math.sin(b) * Math.sin(a) * sp,
-        s0: 10, s1: 40 + Math.random() * 30, max: 1.2 + Math.random() * 1.6, drag: 1.4, a: 1, r: 1, g: 0.55 + Math.random() * 0.25, b: 0.2, cool: 1.2, lift: 6,
+        s0: 12, s1: 48 + Math.random() * 34, max: 1.2 + Math.random() * 1.8, drag: 1.4, a: 1, r: 1, g: 0.55 + Math.random() * 0.25, b: 0.2, cool: 1.2, lift: 6,
       });
     }
-    for (let i = 0; i < 220; i++) {
+    for (let i = 0; i < 320; i++) {
       const a = Math.random() * Math.PI * 2;
       const sp = 8 + Math.random() * 30;
       this.smoke.emit({
         x: c.x + (Math.random() - 0.5) * 20, y: c.y + Math.random() * 20, z: c.z + (Math.random() - 0.5) * 20,
         vx: Math.cos(a) * sp, vy: 6 + Math.random() * 20, vz: Math.sin(a) * sp,
-        s0: 16, s1: 80 + Math.random() * 50, max: 7 + Math.random() * 6, drag: 0.5, a: 0.75, r: 0.2, g: 0.19, b: 0.18, lift: 3,
+        s0: 16, s1: 90 + Math.random() * 60, max: 7 + Math.random() * 7, drag: 0.5, a: 0.8, r: 0.2, g: 0.19, b: 0.18, lift: 3,
       });
     }
   }
 }
-
-function t0(x) { return x; }

@@ -107,6 +107,8 @@ requestAnimationFrame(frame);
 window.__starship = {
   game, view, input, build: BUILD,
   get renderError() { return renderError ? String(renderError) : null; },
+  get renderer() { return renderer; },
+  renderStats: () => (renderer ? renderer.stats() : null),
   setManual(on) { manual = !!on; },
   setRenderPaused(on) { renderPaused = !!on; },
   advance(seconds, step = 1 / 60) {
