@@ -3,7 +3,6 @@
 
 import { TOWER, VEHICLES, ASSIST_INFO, DEG } from '../sim/constants.js';
 import { pinHeight, pinPoint, tiltFromVertical, bodyAxis } from '../sim/vehicle.js';
-import { armSegment } from '../sim/tower.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -245,101 +244,62 @@ export class Hud {
     box.hidden = !m && !s;
   }
 
+  // Simple catch guide: the box is where the pins must land, the dot is where they are now.
+  // Up = toward the tower, right = your right when you face the tower (D).
   _align(game, v) {
     const ctx = this.actx;
     const W = this.alignCanvas.width, H = this.alignCanvas.height;
     const pp = pinPoint(v);
     const ex = pp.x - TOWER.catchX, ez = pp.z;
-    const dist = Math.hypot(ex, ez);
-    const h = pinHeight(v) - game.tower.top;
-    // Prediction: where the pins will be when they reach arm height.
-    let px = ex, pz = ez;
-    if (-v.vel.y > 0.5 && h > 0) {
-      const t = Math.min(8, h / -v.vel.y);
-      px = ex + v.vel.x * t; pz = ez + v.vel.z * t;
-    }
-    const range = Math.max(26, Math.min(2500, Math.max(dist, Math.hypot(px, pz)) * 1.25));
-    const niceRange = niceNum(range);
-    $('align-range').textContent = niceRange >= 1000 ? `±${(niceRange / 1000).toFixed(1)} km` : `±${niceRange} m`;
-    const sc = (W * 0.46) / niceRange;
-    // Map world (x, z) to canvas: tower (−x) is up, screen right is −z.
+    const RANGE = 40; // metres from the box to the edge of the guide
+    const sc = (W * 0.5 - 24) / RANGE;
     const cx = W / 2, cy = H / 2;
-    const toC = (x, z) => [cx - z * sc, cy + (x - TOWER.catchX) * sc];
+    const inBox = Math.abs(ex) <= TOWER.catchXTol && Math.abs(ez) <= TOWER.catchZTol;
+    const dist = Math.hypot(ex, ez);
+    const near = dist < 60;
     ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(0, 0, W, H);
-    // grid rings
-    ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.lineWidth = 2;
-    for (const r of [0.25, 0.5, 0.75, 1]) { ctx.beginPath(); ctx.arc(cx, cy, W * 0.46 * r, 0, Math.PI * 2); ctx.stroke(); }
-    ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, H); ctx.moveTo(0, cy); ctx.lineTo(W, cy); ctx.stroke();
-    // tower column
-    const [tx0, ty0] = toC(TOWER.columnX + TOWER.columnHalf, TOWER.columnHalf);
-    const [tx1, ty1] = toC(TOWER.columnX - TOWER.columnHalf, -TOWER.columnHalf);
-    ctx.fillStyle = '#5b6670';
-    ctx.fillRect(Math.min(tx0, tx1), Math.min(ty0, ty1), Math.max(3, Math.abs(tx1 - tx0)), Math.max(3, Math.abs(ty1 - ty0)));
-    // arms
-    for (let i = 0; i < 2; i++) {
-      const seg = armSegment(game.tower, i);
-      const [a0, b0] = toC(seg.p0.x, seg.p0.z), [a1, b1] = toC(seg.p1.x, seg.p1.z);
-      ctx.strokeStyle = '#aab4bd'; ctx.lineWidth = Math.max(3, TOWER.armHalfWidth * 2 * sc); ctx.lineCap = 'butt';
-      ctx.beginPath(); ctx.moveTo(a0, b0); ctx.lineTo(a1, b1); ctx.stroke();
-      // catch rail section on this arm (same span the catch check uses)
-      const L = Math.hypot(seg.p1.x - seg.p0.x, seg.p1.z - seg.p0.z);
-      const ux = (seg.p1.x - seg.p0.x) / L, uz = (seg.p1.z - seg.p0.z) / L;
-      const d0 = (TOWER.catchX - TOWER.catchXTol - TOWER.faceX), d1 = (TOWER.catchX + TOWER.catchXTol - TOWER.faceX);
-      const [r0x, r0y] = toC(seg.p0.x + ux * d0, seg.p0.z + uz * d0), [r1x, r1y] = toC(seg.p0.x + ux * d1, seg.p0.z + uz * d1);
-      ctx.strokeStyle = '#f2c230'; ctx.lineWidth = Math.max(4, TOWER.armHalfWidth * 2 * sc);
-      ctx.beginPath(); ctx.moveTo(r0x, r0y); ctx.lineTo(r1x, r1y); ctx.stroke();
-    }
-    // catch window
-    const [w0x, w0y] = toC(TOWER.catchX - TOWER.catchXTol, TOWER.catchZTol);
-    const [w1x, w1y] = toC(TOWER.catchX + TOWER.catchXTol, -TOWER.catchZTol);
-    const ok = Math.abs(ex) <= TOWER.catchXTol && Math.abs(ez) <= TOWER.catchZTol;
-    ctx.strokeStyle = ok ? '#5fdc8f' : 'rgba(242,194,48,0.9)'; ctx.lineWidth = 2; ctx.setLineDash([6, 4]);
-    ctx.strokeRect(Math.min(w0x, w1x), Math.min(w0y, w1y), Math.max(2, Math.abs(w1x - w0x)), Math.max(2, Math.abs(w1y - w0y)));
-    ctx.setLineDash([]);
-    // predicted point
-    const [qx, qy] = toC(TOWER.catchX + px, pz);
-    ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(clampC(qx, W), clampC(qy, H), 7, 0, Math.PI * 2); ctx.stroke();
-    // vehicle
-    const [vx, vy] = toC(pp.x, pp.z);
-    const rr = Math.max(6, v.spec.radius * sc);
-    ctx.fillStyle = ok ? 'rgba(95,220,143,0.35)' : 'rgba(255,255,255,0.18)';
-    ctx.strokeStyle = ok ? '#5fdc8f' : '#ffffff'; ctx.lineWidth = 3;
-    const cvx = clampC(vx, W), cvy = clampC(vy, H);
-    ctx.beginPath(); ctx.arc(cvx, cvy, rr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    // velocity vector (2 s ahead)
-    const [vvx, vvy] = toC(pp.x + v.vel.x * 2, pp.z + v.vel.z * 2);
-    ctx.strokeStyle = '#8fd3ff'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.moveTo(cvx, cvy); ctx.lineTo(clampC(vvx, W), clampC(vvy, H)); ctx.stroke();
-    // labels
-    ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.font = '600 20px "Barlow Condensed", sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText('TOWER ▲', cx, 24);
-    ctx.fillText('SEA ▼', cx, H - 10);
+    ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(0, 0, W, H);
+    // crosshair
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(cx, 12); ctx.lineTo(cx, H - 12); ctx.moveTo(12, cy); ctx.lineTo(W - 12, cy); ctx.stroke();
+    // target box (same size the catch check uses)
+    const bw = TOWER.catchZTol * 2 * sc, bh = TOWER.catchXTol * 2 * sc;
+    ctx.fillStyle = inBox ? 'rgba(95,220,143,0.28)' : 'rgba(242,194,48,0.16)';
+    ctx.strokeStyle = inBox ? '#5fdc8f' : '#f2c230'; ctx.lineWidth = 4;
+    ctx.fillRect(cx - bw / 2, cy - bh / 2, bw, bh);
+    ctx.strokeRect(cx - bw / 2, cy - bh / 2, bw, bh);
+    // your dot (pinned to the edge, drawn hollow, when you are off the guide)
+    let dx = cx - ez * sc, dy = cy + ex * sc;
+    const lim = W / 2 - 22;
+    const off = Math.abs(dx - cx) > lim || Math.abs(dy - cy) > lim;
+    dx = cx + Math.max(-lim, Math.min(lim, dx - cx));
+    dy = cy + Math.max(-lim, Math.min(lim, dy - cy));
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = inBox ? '#5fdc8f' : '#ffffff';
+    ctx.fillStyle = inBox ? '#5fdc8f' : '#ffffff';
+    ctx.beginPath(); ctx.arc(dx, dy, 13, 0, Math.PI * 2);
+    if (off) ctx.stroke(); else ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.font = '600 22px "Barlow Condensed", sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('TOWER', cx, 26);
 
-    // message
+    // One line that says what to do.
     const msg = $('align-msg');
     const parts = [];
-    const ax = Math.abs(ex), az = Math.abs(ez);
     if (dist > 400) {
-      parts.push(`${(dist / 1000).toFixed(dist > 1000 ? 1 : 2)} km to the tower`);
+      parts.push(`${(dist / 1000).toFixed(dist > 1000 ? 1 : 2)} km to go`);
+    } else if (inBox) {
+      parts.push('Hold here');
     } else {
-      if (ex > TOWER.catchXTol) parts.push(`Out ${ax.toFixed(ax < 10 ? 1 : 0)} m · W`);
-      else if (ex < -TOWER.catchXTol) parts.push(`Behind ${ax.toFixed(1)} m · S`);
-      if (ez > TOWER.catchZTol) parts.push(`Left ${az.toFixed(1)} m · D`);
-      else if (ez < -TOWER.catchZTol) parts.push(`Right ${az.toFixed(1)} m · A`);
+      const fb = Math.abs(ex) > TOWER.catchXTol ? (ex > 0 ? `↑ ${Math.round(Math.abs(ex))} m  W` : `↓ ${Math.round(Math.abs(ex))} m  S`) : '';
+      const lr = Math.abs(ez) > TOWER.catchZTol ? (ez > 0 ? `→ ${Math.abs(ez).toFixed(Math.abs(ez) < 10 ? 1 : 0)} m  D` : `← ${Math.abs(ez).toFixed(Math.abs(ez) < 10 ? 1 : 0)} m  A`) : '';
+      if (fb) parts.push(fb);
+      if (lr) parts.push(lr);
     }
-    msg.textContent = parts.length ? parts.join('  ·  ') : 'Over the catch rails';
-    msg.className = parts.length ? (dist < 60 ? 'warn' : '') : 'good';
+    msg.textContent = parts.join('     ');
+    msg.className = inBox ? 'good' : near ? 'warn' : '';
   }
 }
 
-function clampC(v, max) { return Math.max(8, Math.min(max - 8, v)); }
-function niceNum(r) {
-  const steps = [25, 50, 100, 200, 500, 1000, 2000, 5000];
-  for (const s of steps) if (r <= s) return s;
-  return 5000;
-}
 function cls(id, c) {
   const el = $(id);
   el.classList.remove('warn', 'bad', 'good');
