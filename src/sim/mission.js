@@ -263,7 +263,7 @@ export class Game {
     const v = this.vehicle;
     let { reason, detail } = res;
     if (v.kind === 'ship' && !v.flipped) {
-      detail = `Starship was still belly-first. ${detail} To flip: hold S and raise throttle at about 1 km, or turn on Flip assist (4).`;
+      detail = `Starship was still belly-first. ${detail} To flip: at about 1 km raise throttle above 25% and hold S, or turn on Flip assist (4).`;
     }
     if (v.outOfFuel) detail = `${detail} It had also run out of propellant.`;
     this.outcome = {

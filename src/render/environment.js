@@ -51,8 +51,9 @@ export const SKY_GLSL = /* glsl */`
 `;
 
 // ---- Haze on every built-in material: sun-aware fog, matched to the sky's horizon.
-// fogColor carries the linear horizon colour (three hands it over sRGB-encoded,
-// so it is decoded here), then it goes through the same tone mapping as the sky.
+// The horizon colour is computed from the camera altitude here (same formula as
+// horizonColor in SKY_GLSL), so it matches the sky whether the frame is rendered to
+// the screen or into the post-processing buffer.
 THREE.ShaderChunk.fog_pars_vertex = /* glsl */`
 #ifdef USE_FOG
   varying float vFogDepth;
@@ -67,6 +68,10 @@ THREE.ShaderChunk.fog_vertex = /* glsl */`
 `;
 THREE.ShaderChunk.fog_pars_fragment = /* glsl */`
 #ifdef USE_FOG
+  vec3 fogHorizonColor(float alt) {
+    float h = clamp(alt / 18000.0, 0.0, 1.0);
+    return mix(vec3(0.66, 0.75, 0.86), vec3(0.50, 0.66, 0.90), h);
+  }
   uniform vec3 fogColor;
   varying float vFogDepth;
   varying vec3 vFogWorldDir;
@@ -87,7 +92,7 @@ THREE.ShaderChunk.fog_fragment = /* glsl */`
   #endif
   vec3 fogDirN = normalize( vFogWorldDir );
   float fogMu = max( dot( fogDirN, ${v3(SUN_DIR)} ), 0.0 );
-  vec3 fogLin = sRGBTransferEOTF( vec4( fogColor, 1.0 ) ).rgb + ${c3(SUN_COLOR)} * ( 0.42 * pow( fogMu, 10.0 ) + 0.14 * pow( fogMu, 3.0 ) );
+  vec3 fogLin = fogHorizonColor( cameraPosition.y ) + ${c3(SUN_COLOR)} * ( 0.42 * pow( fogMu, 10.0 ) + 0.14 * pow( fogMu, 3.0 ) );
   #ifdef TONE_MAPPING
     fogLin = toneMapping( fogLin );
   #endif

@@ -153,6 +153,7 @@ export class Hud {
     if (ph === 'caught') $('caught-stats').innerHTML = statsHtml(game.checkpoint.booster);
     if (ph === 'complete') {
       const b = game.checkpoint.booster, s = game.checkpoint.ship;
+      if (!b || !s) return;
       $('complete-stats').innerHTML =
         `<div><span class="label">Booster offset</span><b>${b.offset.toFixed(1)} m</b></div>` +
         `<div><span class="label">Booster descent</span><b>${b.descent.toFixed(1)} m/s</b></div>` +
@@ -172,7 +173,7 @@ export class Hud {
     $('brief-eyebrow').textContent = ship ? 'Vehicle 2 of 2 · booster caught ✓' : 'Vehicle 1 of 2';
     $('brief-title').textContent = ship ? 'Catch Starship V3' : 'Catch Super Heavy';
     $('brief-text').textContent = ship
-      ? 'Starship is starting its reentry about 16 km up, belly-first behind its heat shield. Glide with W/A/S/D to line up short of the tower, then flip upright (Flip assist does it for you, or hold S and add throttle), and fly the landing burn into the open arms.'
+      ? 'Starship is starting its reentry about 16 km up, belly-first behind its heat shield. Glide with W/A/S/D to line up a little short of the tower (S alone brakes the glide), then flip upright: Flip assist does it for you, or raise throttle above 25% and hold S. Then fly the landing burn into the open arms.'
       : 'Super Heavy has finished its boostback and is falling back toward the launch site from 11 km. Steer with the grid fins, let the landing burn slow you down, and hover into the gap between the chopsticks. The arms close on their own.';
   }
 
@@ -226,8 +227,8 @@ export class Hud {
       if (v.kind === 'ship' && !v.flipped) {
         const start = Math.max(560, -v.vel.y * 8.5);
         if (!game.assists.flip) {
-          if (v.flipping) { m = 'Flipping'; s = 'Keep holding S · throttle up · ease off with W once upright'; c = 'rail'; }
-          else if (h < start + 500) { m = h < start ? 'Flip now' : 'Flip soon'; s = 'Hold S and raise throttle (↑) to swing upright'; c = h < start ? 'bad' : 'rail'; }
+          if (v.flipping) { m = 'Flipping'; s = 'Keep holding S · tap W to stop the swing once upright'; c = 'rail'; }
+          else if (h < start + 500) { m = h < start ? 'Flip now' : 'Flip soon'; s = v.throttle > 0.25 ? 'Engines lit · hold S to swing upright' : 'Raise throttle (↑) above 25%, then hold S'; c = h < start ? 'bad' : 'rail'; }
         } else if (v.flipAutoActive) { m = 'Flip'; s = 'Flip assist is swinging Starship upright'; c = 'rail'; }
         else if (h < 4000 && v.pos.x < 40) { s = 'Flip carries you forward: stay a little short of the tower until the flip'; }
       } else if (v.outOfFuel) {

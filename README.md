@@ -29,7 +29,7 @@ A crash shows the main reason in plain English. **Retry** restarts the vehicle y
 | Enter / Space | Skip intro, take control, continue |
 | R | Retry after a crash |
 
-Manual Starship flip (Flip assist off): **hold S and raise throttle** at about 1 km. Stay a little short of the tower before the flip – it carries you forward.
+Manual Starship flip (Flip assist off): at about 1 km **raise throttle above 25% and hold S**. S with the engines off only brakes the glide. Stay a little short of the tower before the flip – it carries you forward.
 
 ### Catch rule
 

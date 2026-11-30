@@ -25,8 +25,17 @@ export function buildCatchGuide(scene) {
     group.add(line, ring);
     items.push({ line, ring });
   }
+  // Catch window for the centre of the pin line (catchX +/- catchXTol, +/- catchZTol), in the gap.
+  const x0 = TOWER.catchX - TOWER.catchXTol, x1 = TOWER.catchX + TOWER.catchXTol, z = TOWER.catchZTol;
+  const winGeo = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(x0, 0, -z), new THREE.Vector3(x1, 0, -z), new THREE.Vector3(x1, 0, z), new THREE.Vector3(x0, 0, z),
+  ]);
+  const winMat = new THREE.LineBasicMaterial({ color: GO, transparent: true, opacity: 0, depthWrite: false, toneMapped: false });
+  const win = new THREE.LineLoop(winGeo, winMat);
+  win.renderOrder = 7;
+  group.add(win);
   scene.add(group);
-  return { group, items, lineMat, ringMat, vis: 0, flash: 0 };
+  return { group, items, lineMat, ringMat, win, winMat, vis: 0, flash: 0 };
 }
 
 const _w = new THREE.Vector3(), _l = new THREE.Vector3();
@@ -50,8 +59,11 @@ export function updateCatchGuide(cg, site, model, game, dt) {
   cg.lineMat.color.copy(col); cg.ringMat.color.copy(col);
   cg.lineMat.opacity = 0.55 * cg.vis;
   cg.ringMat.opacity = 0.9 * cg.vis;
+  cg.winMat.color.copy(col);
+  cg.winMat.opacity = 0.8 * cg.vis;
   cg.group.visible = cg.vis > 0.01;
   const top = game.tower.top - game.tower.dip;
+  cg.win.position.set(0, top + 0.25, 0);
   if (cg.group.visible) {
     model.root.updateMatrixWorld();
     for (let i = 0; i < 2; i++) {

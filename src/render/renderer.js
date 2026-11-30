@@ -11,6 +11,7 @@ import { buildSite, updateSite } from './site.js';
 import { buildBooster, buildShip, applyPose, applyControls } from './vehicles.js';
 import { updatePlume, ParticleField } from './effects.js';
 import { buildCatchGuide, updateCatchGuide, flashCatch } from './catch.js';
+import { createPost } from './post.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const tmpV = V(), tmpA = V(), tmpB = V();
@@ -69,14 +70,20 @@ export class GameRenderer {
     this.engineMode = { booster: 3 };
     this.perf = { acc: 0, n: 0, ema: 16, lastAdjust: 0, lastNow: 0 };
     this.fixedPR = null;
+    this.shake = 0;
+    this.catchFxT = 99;
+    // Bloom + broadcast grade; fall back to direct rendering if the GPU can't do it.
+    try { this.post = createPost(r, this.scene, this.camera); } catch (err) { console.warn('post-processing unavailable', err); this.post = null; }
     this.resize();
     window.addEventListener('resize', () => this.resize());
   }
 
   resize() {
     const w = window.innerWidth || 800, h = window.innerHeight || 600;
-    this.renderer.setPixelRatio(this.fixedPR || this.pr);
+    const pr = this.fixedPR || this.pr;
+    this.renderer.setPixelRatio(pr);
     this.renderer.setSize(w, h, false);
+    if (this.post) this.post.setSize(w, h, pr);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -142,6 +149,7 @@ export class GameRenderer {
       this._poseFrom(active, v, airDensity(v.pos.y), t, n, v);
       if (v.destroyed && this.explodedFor !== v) { this.explodedFor = v; this._explode(v); }
       if (!v.destroyed) { this._groundEffects(v, dt); this._flightEffects(active, v, dt, game); }
+      if (v.caught) this._caughtEffects(v, dt);
       if (game.tower.status === 'caught' && this.lastStatus !== 'caught' && this.lastStatus !== null) this._catchContact(active, v, game);
       this.lastStatus = game.tower.status;
       const cf = this._flightCamera(game, view, dt);
@@ -157,7 +165,9 @@ export class GameRenderer {
     const nd = this.camera.position.distanceTo(tmpV.set(focus.x, focus.y, focus.z));
     this.camera.near = clamp(nd * 0.008, 0.4, 30);
     this.camera.updateProjectionMatrix();
-    this.renderer.render(this.scene, this.camera);
+    this._cameraShake(game, dt);
+    if (this.post) this.post.render(t, dt);
+    else this.renderer.render(this.scene, this.camera);
     void activeModel;
   }
 
@@ -187,7 +197,7 @@ export class GameRenderer {
     if (v) {
       const sp = Math.hypot(v.vel.x, v.vel.y, v.vel.z);
       if (sp > 1) hu.uFlow.value.set(v.vel.x / sp, v.vel.y / sp, v.vel.z / sp);
-      vh = model.kind === 'ship' ? Math.min(1, (v.heat || 0) * 2.8) : Math.min(0.6, (v.heat || 0) * 0.9);
+      vh = model.kind === 'ship' ? Math.min(1, (v.heat || 0) * 1.25) : Math.min(0.5, (v.heat || 0) * 0.5);
     }
     hu.uHeat.value = vh;
     hu.uHeatTime.value = t;
@@ -430,6 +440,16 @@ export class GameRenderer {
         });
       }
     }
+    // Starship flip: cold-gas thruster puffs from the nose
+    if (model.kind === 'ship' && !v.flipped && (v.flipping || v.flipAutoActive) && Math.random() < dt * 16) {
+      const side = Math.random() < 0.5 ? 1 : -1;
+      const d = H - 5;
+      this.smoke.emit({
+        x: v.pos.x + ax.x * d, y: v.pos.y + ax.y * d, z: v.pos.z + ax.z * d + side * 4.6,
+        vx: v.vel.x * 0.9 + (Math.random() - 0.5) * 4, vy: v.vel.y * 0.9 + 4, vz: v.vel.z * 0.9 + side * 24,
+        s0: 1.5, s1: 13, max: 1.3, drag: 2.2, a: 0.65, r: 0.95, g: 0.96, b: 1,
+      });
+    }
     // booster: vents and boil-off trailing from the top
     if (model.kind === 'booster') {
       this.emitAcc.vent += dt * 7;
@@ -443,6 +463,40 @@ export class GameRenderer {
         });
       }
     }
+  }
+
+  // After a catch: venting from the upper hull as the vehicle safes itself.
+  _caughtEffects(v, dt) {
+    this.catchFxT += dt;
+    const rate = Math.max(0, 1 - this.catchFxT / 9) * 26;
+    this.emitAcc.vent += dt * rate;
+    const ax = bodyAxis(v);
+    while (this.emitAcc.vent > 1) {
+      this.emitAcc.vent -= 1;
+      const d = v.spec.height * (0.6 + Math.random() * 0.32);
+      const a = Math.random() < 0.5 ? 0.5 : 0.5 + Math.PI;
+      this.smoke.emit({
+        x: v.pos.x + ax.x * d + Math.cos(a) * v.spec.radius, y: v.pos.y + ax.y * d, z: v.pos.z + Math.sin(a) * v.spec.radius,
+        vx: Math.cos(a) * 9, vy: 2 + Math.random() * 3, vz: Math.sin(a) * 9,
+        s0: 3, s1: 20 + Math.random() * 10, max: 3 + Math.random() * 2, drag: 0.8, a: 0.5, r: 0.96, g: 0.97, b: 1, lift: 1.5,
+      });
+    }
+  }
+
+  // Engine rumble when the camera is close, plus the jolt of a catch.
+  _cameraShake(game, dt) {
+    this.shake = Math.max(0, this.shake - dt * 1.5);
+    let rumble = 0;
+    const v = game.vehicle;
+    if (!game.intro && v && v.lit) {
+      const d = this.camera.position.distanceTo(tmpV.set(v.pos.x, v.pos.y, v.pos.z));
+      rumble = v.throttle * Math.max(0, 1 - d / 350) * 0.2;
+    }
+    const amp = (rumble + this.shake * this.shake) * 0.0035;
+    if (amp <= 0) return;
+    const t = this.time;
+    this.camera.rotateX(Math.sin(t * 37.1) * amp + Math.sin(t * 23.3) * amp * 0.6);
+    this.camera.rotateY(Math.sin(t * 29.7 + 1) * amp);
   }
 
   _groundEffects(v, dt) {
@@ -513,6 +567,8 @@ export class GameRenderer {
 
   _catchContact(model, v, game) {
     flashCatch(this.catchGuide);
+    this.shake = Math.max(this.shake, 1.0);
+    this.catchFxT = 0;
     model.root.updateMatrixWorld();
     for (const s of [1, -1]) {
       const w = V(0, v.spec.pinOffset, s * (v.spec.radius + TOWER.pinReach * 0.5)).applyMatrix4(model.root.matrixWorld);

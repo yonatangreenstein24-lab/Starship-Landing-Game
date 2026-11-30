@@ -114,7 +114,7 @@ export const ASSIST_INFO = {
   flip: {
     key: '4',
     label: 'Flip',
-    text: 'Flips Starship upright and lights its engines at the right altitude; off means you hold S and add throttle yourself.',
+    text: 'Flips Starship upright and lights its engines at the right altitude; off means you raise throttle above 25% and hold S yourself.',
   },
 };
 

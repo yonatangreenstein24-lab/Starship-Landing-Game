@@ -189,7 +189,8 @@ export function stepVehicle(v, input, assists, env, dt) {
     const pinAlt = pinHeight(v) - spec.armTop;
     const autoStart = Math.max(560, -v.vel.y * 8.5);
     if (assists.flip && pinAlt < autoStart) v.flipAutoActive = true;
-    if (ip < -0.5) v.flipHold += dt;
+    // Manual flip: hold S with the engines lit (throttle above 25 %). S alone just brakes the glide.
+    if (ip < -0.5 && v.throttle > 0.25 && v.fuel > 0) v.flipHold += dt;
     else v.flipHold = Math.max(0, v.flipHold - dt * 2);
     v.flipping = v.flipAutoActive || v.flipHold > 0.45 || v.theta < 62 * DEG;
     if (v.flipAutoActive && !manualThr) {
@@ -224,7 +225,7 @@ export function stepVehicle(v, input, assists, env, dt) {
     const neutral = 90 * DEG;
     if (v.flipping) {
       // While flipping, target upright (slightly past to brake forward motion).
-      const holding = ip < -0.5;
+      const holding = ip < -0.5 && (v.throttle > 0.25 || v.theta < 62 * DEG);
       const committed = v.theta < 55 * DEG;
       if (v.flipAutoActive || holding || committed) tgtTh = v.flipAutoActive ? -4 * DEG : 0;
       else tgtTh = neutral;
@@ -328,7 +329,7 @@ export function stepVehicle(v, input, assists, env, dt) {
   }
 
   // ---- visual state for the renderer
-  v.heat = clamp((speed - 260) / 260, 0, 1) * clamp(rho * 3, 0, 1);
+  v.heat = clamp((speed - 220) / 200, 0, 1) * clamp(rho * 6, 0, 1);
   const cmdTh = clamp((tgtTh - v.theta) * 3 + accTh * 0.05, -1, 1);
   const cmdPh = clamp((tgtPh - v.phi) * 3 + accPh * 0.05, -1, 1);
   const finMax = 22 * DEG;
