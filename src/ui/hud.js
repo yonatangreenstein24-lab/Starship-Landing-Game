@@ -20,6 +20,7 @@ const KEYS = [
   ['↑ / ↓', 'Raise / lower throttle (hold); it stays where you leave it'],
   ['C', 'Switch follow camera ↔ tower camera'],
   ['1 – 4', 'Toggle flight assists'],
+  ['M', 'Mute / unmute sound'],
   ['P / Esc', 'Pause'],
 ];
 
