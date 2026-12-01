@@ -3,6 +3,7 @@ import { Game } from './sim/mission.js';
 import { Input } from './input.js';
 import { Hud } from './ui/hud.js';
 import { GameRenderer } from './render/renderer.js';
+import { GameAudio } from './audio.js';
 
 /* global __BUILD__ */
 const BUILD = typeof __BUILD__ !== 'undefined' ? __BUILD__ : 'dev';
@@ -35,6 +36,22 @@ const actions = {
   refocus: () => { try { canvas.focus({ preventScroll: true }); } catch { /* ignore */ } },
 };
 const hud = new Hud(actions);
+const audio = new GameAudio();
+// Browsers only allow sound after a gesture: start it on the first key press or click.
+const unlockAudio = () => audio.unlock();
+window.addEventListener('keydown', unlockAudio, true);
+window.addEventListener('pointerdown', unlockAudio, true);
+const sndBtn = document.getElementById('snd-btn');
+sndBtn.addEventListener('click', (e) => {
+  e.preventDefault();
+  if (audio.status === 'locked') audio.unlock(); else audio.toggleMute();
+  actions.refocus();
+});
+const SND_LABEL = { locked: 'Sound off · click or press a key', on: 'Sound on · M', off: 'Sound muted · M' };
+function updateSoundButton() {
+  const st = audio.status;
+  if (sndBtn.dataset.st !== st) { sndBtn.dataset.st = st; sndBtn.textContent = SND_LABEL[st]; }
+}
 document.getElementById('build-tag').textContent = `build ${BUILD}`;
 
 canvas.addEventListener('pointerdown', () => actions.refocus());
@@ -49,6 +66,9 @@ input.onPress((code) => {
   const ph = game.phase;
   if (ASSIST_KEYS[code]) { game.toggleAssist(ASSIST_KEYS[code]); return; }
   switch (code) {
+    case 'KeyM':
+      if (audio.status === 'locked') audio.unlock(); else audio.toggleMute();
+      break;
     case 'KeyC':
       view.camera = view.camera === 'follow' ? 'tower' : 'follow';
       break;
@@ -81,7 +101,7 @@ function drainEvents() {
   // game.events is a rolling buffer; deliver anything new to the HUD.
   const evs = game.events;
   if (eventIdx > evs.length) eventIdx = 0;
-  for (; eventIdx < evs.length; eventIdx++) hud.onEvent(evs[eventIdx], game);
+  for (; eventIdx < evs.length; eventIdx++) { hud.onEvent(evs[eventIdx], game); audio.onEvent(evs[eventIdx]); }
   if (evs.length > 48) { evs.splice(0, evs.length - 8); eventIdx = evs.length; }
 }
 
@@ -98,6 +118,8 @@ function frame(now) {
   if (renderer && !renderPaused) {
     try { renderer.render(game, view, rdt); } catch (err) { console.error(err); renderError = err; renderer = null; }
   }
+  audio.update(dt, game, { camPos: renderer ? renderer.camera.position : null, focus: focus.has });
+  updateSoundButton();
   hud.update(game, view, focus);
   requestAnimationFrame(frame);
 }
@@ -105,7 +127,7 @@ requestAnimationFrame(frame);
 
 // Hooks for automated tests: drive the same game through real keyboard events.
 window.__starship = {
-  game, view, input, build: BUILD,
+  game, view, input, audio, GameAudio, build: BUILD,
   get renderError() { return renderError ? String(renderError) : null; },
   setManual(on) { manual = !!on; },
   setRenderPaused(on) { renderPaused = !!on; },

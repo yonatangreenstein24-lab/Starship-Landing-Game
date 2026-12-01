@@ -25,6 +25,7 @@ A crash shows the main reason in plain English. **Retry** restarts the vehicle y
 | ↑ / ↓ (hold) | Raise / lower throttle; it stays where you leave it |
 | C | Switch follow camera ↔ tower camera |
 | 1 – 4 | Toggle Stability, Throttle, Approach and Flip assists |
+| M | Mute / unmute sound (also the Sound button, top-left) |
 | P / Esc | Pause |
 | Enter / Space | Skip intro, take control, continue |
 | R | Retry after a crash |
@@ -49,6 +50,7 @@ npm run test:e2e   # browser test of the built page with real keyboard input
 - `src/sim/` – flight model, tower/catch rules, mission state machine and the intro timeline. No DOM or Three.js; tests run it directly.
 - `src/render/` – Three.js scene. `renderer.js` is the entry point.
 - `src/ui/hud.js` – HUD, alignment display and overlays.
+- `src/audio.js` – generated sound (engines, wind, reentry roar, arms, catch, crashes, warning beeps); starts on the first key press or click.
 - `src/input.js` – keyboard handling (held keys cleared when focus is lost).
 - `src/main.js` – wiring and frame loop.
 - `test/pilot.mjs` – keyboard autopilot that presses only the player's keys; used by both test suites.

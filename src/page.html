@@ -75,6 +75,8 @@ body { background: var(--sky); color: var(--ink); font-family: var(--f-body); ov
 #align-msg.warn { color: var(--warn); }
 
 /* left: assists */
+#snd-btn { position: fixed; top: calc(92px + env(safe-area-inset-top, 0px)); left: calc(12px + env(safe-area-inset-left, 0px)); font-family: var(--f-display); font-size: 12px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); background: var(--panel); border: 1px solid var(--line); border-radius: 3px; padding: 4px 10px; cursor: pointer; }
+#snd-btn[data-st="on"] { color: var(--ink); }
 #hud-assists { left: calc(18px + env(safe-area-inset-left, 0px)); top: 50%; transform: translateY(-50%); display: grid; gap: 4px; }
 .as { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); background: var(--panel); border: 1px solid var(--line); border-radius: 3px; padding: 4px 9px 4px 4px; cursor: pointer; font-family: var(--f-display); }
 .as kbd { font-family: var(--f-display); font-size: 12px; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 2px; background: rgba(255,255,255,0.08); color: var(--ink); }
@@ -259,5 +261,6 @@ body { background: var(--sky); color: var(--ink); font-family: var(--f-body); ov
   </div>
 </div>
 
+<button id="snd-btn" type="button">Sound off · click or press a key</button>
 <div id="build-tag"></div>
 <!--APP-->

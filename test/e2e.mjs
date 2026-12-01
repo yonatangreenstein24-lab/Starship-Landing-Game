@@ -165,6 +165,44 @@ await check('losing focus releases held keys and pauses', async () => {
   assert.equal(await page.evaluate(() => window.__starship.game.paused), false);
 });
 
+await check('sound: unlocks on a key press, follows throttle, M mutes, mix renders clean', async () => {
+  assert.equal(await page.evaluate(() => window.__starship.audio.status), 'on', 'audio running after first key press');
+  await page.keyboard.down('ArrowUp');
+  await page.evaluate(() => window.__starship.advance(1.0, 1 / 120));
+  await page.keyboard.up('ArrowUp');
+  await nextFrames(page);
+  const loud = await page.evaluate(() => window.__starship.audio.dbg.engine);
+  assert.ok(loud > 0.03, 'engine audible when lit: ' + loud);
+  await page.keyboard.press('KeyM');
+  await nextFrames(page);
+  assert.equal(await page.evaluate(() => window.__starship.audio.dbg.silent), true);
+  await page.keyboard.press('KeyM');
+  await nextFrames(page);
+  assert.equal(await page.evaluate(() => window.__starship.audio.dbg.silent), false);
+  const r = await page.evaluate(async () => {
+    const { GameAudio } = window.__starship;
+    const out = {};
+    for (const mode of ['engine', 'explosion', 'clank']) {
+      const oc = new OfflineAudioContext(1, 44100 * 3, 44100);
+      const a = new GameAudio(); a.muted = false; a.init(oc);
+      if (mode === 'engine') {
+        const v = { lit: true, throttle: 1, q: 6000, heat: 0.5, pos: { x: 0, y: 100, z: 0 }, vel: { x: 0, y: -50, z: 0 }, kind: 'booster', destroyed: false, caught: false, fuel: 1, spec: { aMax: 24 }, theta: 0, phi: 0 };
+        a.update(0.016, { paused: false, intro: null, vehicle: v, phase: 'briefing', tower: { angle: [0.4, 0.4], top: 100 } }, { camPos: { x: 80, y: 100, z: 0 }, focus: true });
+      } else if (mode === 'explosion') a.explosion(1); else a.clank(1);
+      const d = (await oc.startRendering()).getChannelData(0);
+      let peak = 0, sum = 0, bad = 0;
+      for (const x of d) { if (!Number.isFinite(x)) bad++; peak = Math.max(peak, Math.abs(x)); sum += x * x; }
+      out[mode] = { peak, rms: Math.sqrt(sum / d.length), bad };
+    }
+    return out;
+  });
+  for (const [m, x] of Object.entries(r)) {
+    assert.equal(x.bad, 0, m + ' has NaN samples');
+    assert.ok(x.rms > 0.003, m + ' is silent: ' + JSON.stringify(x));
+    assert.ok(x.peak <= 1.0, m + ' clips: ' + JSON.stringify(x));
+  }
+});
+
 await check('C switches cameras without touching flight state or control directions', async () => {
   await page.evaluate(() => window.__starship.advance(4));
   const a = await S(page);
