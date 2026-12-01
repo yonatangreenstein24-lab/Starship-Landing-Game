@@ -107,7 +107,13 @@ await shot('14-booster-capture', ['follow', 'tower'], { settle: 2 });
 await shot('15-booster-settled', ['tower', 'follow'], { settle: 60 });
 
 // ---- ship
-await page.evaluate(() => { const g = window.__starship.game; g.continue(); g.continue(); g.assists.approach = true; g.startFlight(); });
+// ---- interlude: Starship in orbit
+await page.evaluate(() => window.__starship.game.continue());
+await shot('16-interlude-orbit', ['follow'], { settle: 50 });
+await shot('17-interlude-reentry', ['follow'], { settle: 150 });
+
+// ---- ship
+await page.evaluate(() => { const g = window.__starship.game; if (g.phase === 'caught') g.continue(); if (g.phase === 'interlude') g.continue(); g.assists.approach = true; g.startFlight(); });
 await shot('20-ship-reentry');
 await page.evaluate(() => window.__fly((g) => g.vehicle.pos.y < 6000));
 await shot('21-ship-bellyflop');

@@ -96,6 +96,7 @@ body { background: var(--sky); color: var(--ink); font-family: var(--f-body); ov
 
 /* overlays */
 .ov { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px max(16px, env(safe-area-inset-left, 0px)) 24px max(16px, env(safe-area-inset-right, 0px)); pointer-events: none; }
+#ov-interlude { place-items: end center; padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px)); } /* keep the orbit shot visible */
 .ov .card { pointer-events: auto; width: min(620px, 100%); background: rgba(8, 12, 16, 0.86); border: 1px solid var(--line); border-radius: 6px; padding: 26px 28px 22px; display: grid; gap: 14px; box-shadow: 0 20px 60px rgba(0,0,0,0.45); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); max-height: calc(100vh - 48px); overflow: auto; }
 .card h1, .card h2 { font-family: var(--f-display); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; margin: 0; text-wrap: balance; }
 .card h1 { font-size: 34px; line-height: 1.05; }

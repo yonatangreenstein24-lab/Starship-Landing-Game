@@ -12,6 +12,13 @@ export const COAST_X = 650;
 export const SUN_DIR = new THREE.Vector3(0.62, 0.36, 0.5).normalize();
 const SUN_COLOR = new THREE.Color(1.0, 0.93, 0.82);
 
+// Coastline features shared with city.js (north = -Z, sea = +X).
+export const PASS_Z = -5100;       // Brazos Santiago Pass, between Boca Chica and South Padre Island
+export const LAGUNA_W0 = 1300;     // the island is this wide (m inland from the beach)...
+export const LAGUNA_W1 = 6600;     // ...then Laguna Madre until the mainland at this distance
+export const BROWNSVILLE = { x: -36000, z: 1500, r: 6500 };
+export const PORT_ISABEL = { dx: 7600, z: -8200 };
+
 /** Shoreline x for a given z (passes exactly through COAST_X at z = 0). */
 export function shoreX(z) {
   return COAST_X + 70 * (Math.sin(z * 0.00042 + 0.6) - Math.sin(0.6)) + 35 * (Math.sin(z * 0.0013 + 2.1) - Math.sin(2.1)) + 14 * Math.sin(z * 0.004);
@@ -214,7 +221,30 @@ function landMaterial() {
           float margin = smoothstep(0.635, 0.665, big + 0.06 * mid) * lagZone;
           col = mix(col, wetSand * 1.1, margin * (1.0 - lag));
           col = mix(col, lagoon, lag);
-          landWater = lag;
+          // Laguna Madre behind South Padre Island, and Brazos Santiago Pass
+          float northOfPass = 1.0 - smoothstep(${PASS_Z.toFixed(1)} - 60.0, ${PASS_Z.toFixed(1)} + 60.0, p.y);
+          float lagunaInner = smoothstep(${LAGUNA_W0.toFixed(1)} - 60.0, ${LAGUNA_W0.toFixed(1)} + 60.0, dx + mid * 90.0);
+          float lagunaOuter = 1.0 - smoothstep(${LAGUNA_W1.toFixed(1)} - 120.0, ${LAGUNA_W1.toFixed(1)} + 120.0, dx + mid * 500.0);
+          float laguna = northOfPass * lagunaInner * lagunaOuter;
+          float pass = (1.0 - smoothstep(360.0, 460.0, abs(p.y - ${PASS_Z.toFixed(1)}) + mid * 60.0)) * lagunaOuter;
+          float bay = max(laguna, pass);
+          vec3 bayCol = mix(vec3(0.05, 0.13, 0.14), vec3(0.03, 0.08, 0.10), smoothstep(0.3, 0.7, mid));
+          col = mix(col, bayCol, bay);
+          landWater = max(lag, bay);
+          // towns: Brownsville, Port Isabel, South Padre Island, Starbase village
+          vec2 bq = (p - vec2(${BROWNSVILLE.x.toFixed(1)}, ${BROWNSVILLE.z.toFixed(1)})) * vec2(1.0, 1.25);
+          float town = 1.0 - smoothstep(${(BROWNSVILLE.r * 0.75).toFixed(1)}, ${(BROWNSVILLE.r * 1.05).toFixed(1)}, length(bq) + mid * 900.0);
+          vec2 pq = vec2(dx - ${PORT_ISABEL.dx.toFixed(1)} - 900.0, p.y - ${PORT_ISABEL.z.toFixed(1)});
+          town = max(town, 1.0 - smoothstep(900.0, 1500.0, length(pq * vec2(0.8, 0.7))));
+          float spi = step(p.y, ${(PASS_Z - 700).toFixed(1)}) * step(-16000.0, p.y) * smoothstep(180.0, 260.0, dx) * (1.0 - smoothstep(${(LAGUNA_W0 - 150).toFixed(1)}, ${(LAGUNA_W0 - 40).toFixed(1)}, dx));
+          town = max(town, spi * 0.9);
+          town = max(town, (1.0 - smoothstep(250.0, 420.0, length((p - vec2(-3650.0, 150.0)) * vec2(0.7, 1.3)))) * 0.8);
+          town *= 1.0 - bay;
+          vec2 grid = abs(fract(p / 110.0) - 0.5);
+          float street = (1.0 - smoothstep(0.035, 0.06, min(grid.x, grid.y))) * (1.0 - smoothstep(6000.0, 26000.0, camD));
+          vec3 townCol = mix(vec3(0.33, 0.32, 0.30), vec3(0.20, 0.23, 0.15), smoothstep(0.55, 0.8, fine + mid * 0.4));
+          townCol = mix(townCol, vec3(0.17, 0.17, 0.17), street);
+          col = mix(col, townCol, town);
           // beach: dune line, dry sand, wet sand at the waterline
           float duneVeg = smoothstep(150.0, 210.0, dx + mid * 40.0) * (1.0 - smoothstep(260.0, 340.0, dx));
           col = mix(col, mix(col, grass * 1.05, 0.6), duneVeg * 0.6);

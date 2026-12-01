@@ -12,6 +12,8 @@ import { buildBooster, buildShip, applyPose, applyControls } from './vehicles.js
 import { updatePlume, ParticleField } from './effects.js';
 import { buildCatchGuide, updateCatchGuide, flashCatch } from './catch.js';
 import { createPost } from './post.js';
+import { buildSpace, updateSpace } from './space.js';
+import { buildCity } from './city.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const tmpV = V(), tmpA = V(), tmpB = V();
@@ -45,6 +47,9 @@ export class GameRenderer {
     this.ship = buildShip();
     this.scene.add(this.booster.root, this.ship.root);
     this.catchGuide = buildCatchGuide(this.scene);
+    this.city = buildCity(this.scene);
+    this.space = buildSpace(this.scene);
+    this.spaceOn = false;
     this.smoke = new ParticleField(2600);
     this.fire = new ParticleField(1400, { additive: true });
     this.scene.add(this.smoke.points, this.fire.points);
@@ -125,8 +130,10 @@ export class GameRenderer {
     if (intro) {
       this.booster.root.visible = this.ship.root.visible = true;
       const bActive = intro.t < INTRO_STAGING ? 33 : 13;
-      this._poseFrom(this.booster, intro.booster, airDensity(intro.booster.pos.y), t, bActive, null);
-      this._poseFrom(this.ship, intro.ship, airDensity(intro.ship.pos.y), t, 6, null);
+      // Hot staging and boostback really happen ~65-80 km up: those shots play in space.
+      const inSpace = intro.t >= INTRO_STAGING;
+      this._poseFrom(this.booster, intro.booster, inSpace ? 0.02 : airDensity(intro.booster.pos.y), t, bActive, null);
+      this._poseFrom(this.ship, intro.ship, inSpace ? 0.01 : airDensity(intro.ship.pos.y), t, 6, null);
       if (intro.smoke > 0) this._launchSmoke(intro, dt);
       if (intro.flash > 0) this._stagingFlash(intro, dt);
       const c = this._introCamera(intro, dt);
@@ -137,7 +144,17 @@ export class GameRenderer {
       focus = c.focus;
       shadowSpan = c.shadowSpan;
       this.catchGuide.group.visible = false;
+      this._setSpace(inSpace);
+      if (inSpace) {
+        const cp = this.camera.position;
+        this._spaceAlt = 64000 + (cp.y - 1700) * 4 + (intro.t - INTRO_STAGING) * 900;
+        updateSpace(this.space, cp, this._spaceAlt, 48000 + cp.x * 3, 9000, t);
+      }
+    } else if (game.phase === 'interlude') {
+      const o = this._orbitShot(game, dt);
+      focus = o.focus; shadowSpan = o.span;
     } else {
+      this._setSpace(false);
       const v = game.vehicle;
       const active = v.kind === 'booster' ? this.booster : this.ship;
       const other = v.kind === 'booster' ? this.ship : this.booster;
@@ -160,7 +177,9 @@ export class GameRenderer {
     this.smoke.update(dt);
     this.fire.update(dt);
     this._snapShadow(focus, shadowSpan);
-    updateEnvironment(this.env, tmpA, t, this.camera.position, shadowSpan);
+    const envCam = this.spaceOn ? tmpB.set(this.camera.position.x, this._spaceAlt, this.camera.position.z) : this.camera.position;
+    updateEnvironment(this.env, tmpA, t, envCam, shadowSpan);
+    if (this.spaceOn) this.scene.fog.density = 0;
     // Depth precision where the action is.
     const nd = this.camera.position.distanceTo(tmpV.set(focus.x, focus.y, focus.z));
     this.camera.near = clamp(nd * 0.008, 0.4, 30);
@@ -169,6 +188,46 @@ export class GameRenderer {
     if (this.post) this.post.render(t, dt);
     else this.renderer.render(this.scene, this.camera);
     void activeModel;
+  }
+
+  /** Space shots: hide the ground scene and show the globe, stars and black sky. */
+  _setSpace(on) {
+    if (this.spaceOn === on) return;
+    this.spaceOn = on;
+    const env = this.env;
+    for (const o of [env.sky, env.land, env.ocean, env.clouds, this.site.site, this.city.mesh, this.city.extras]) o.visible = !on;
+    this.space.group.visible = on;
+    if (on) { this.smoke.clear(); }
+  }
+
+  // Interlude: Starship coasting in orbit over the Gulf, swinging belly-first as reentry begins.
+  _orbitShot(game, dt) {
+    this._setSpace(true);
+    const T = game.phaseT || 0;
+    this.booster.root.visible = false;
+    const ship = this.ship;
+    ship.root.visible = true;
+    const S = V(0, 60000, 0);
+    const theta = lerp(70, 90, smoothstep(0.3, 3.8, T)) * DEG;
+    this._poseFrom(ship, { pos: S, theta, phi: 0.06 * Math.sin(T * 0.6), lit: false, throttle: 0, flaps: { fl: 0.35, fr: 0.35, al: 0.35, ar: 0.35 } }, 0, this.time, 3, null);
+    const heat = smoothstep(2.4, 4.4, T) * 0.4;
+    ship.heat.uHeat.value = heat;
+    ship.heat.uFlow.value.set(-0.97, -0.24, 0).normalize();
+    const gm = ship.glow.material.uniforms;
+    gm.uIntensity.value = heat * 0.9; gm.uFlow.value.copy(ship.heat.uFlow.value); gm.uBottom.value = 0;
+    ship.glow.visible = heat > 0.01;
+    const ax = { x: -Math.sin(theta), y: Math.cos(theta) };
+    const center = V(S.x + ax.x * 26, S.y + ax.y * 26, S.z);
+    const a = 0.55 + T * 0.05;
+    this.camera.position.set(center.x + Math.cos(a) * 120, center.y + 34, center.z + Math.sin(a) * 120);
+    this.camera.lookAt(center.x - 6, center.y - 10, center.z);
+    this._setFov(38, 1);
+    this._spaceAlt = 160000 - T * 2500;
+    updateSpace(this.space, this.camera.position, this._spaceAlt, 380000 - T * 7800, 26000, this.time);
+    this.catchGuide.group.visible = false;
+    this.catchGuide.vis = 0;
+    void dt;
+    return { focus: center, span: 45 };
   }
 
   // Booster landing burn uses 13 engines, dropping to the 3 centre engines at low throttle.
@@ -268,9 +327,11 @@ export class GameRenderer {
     if (t < INTRO_LIFTOFF) {
       // A: establishing shot from the beach: full stack, tower and tank farm, slow push-in.
       const k = smoothstep(0, INTRO_LIFTOFF, t);
-      pos = V(300 - 40 * k, 6, 560 - 60 * k);
-      target = V(-8, 74, 0);
-      fov = this._frame(pos, [V(0, 0, 0), V(0, 152, 0), V(-23, 160, 0), V(-25, 0, 40)], aspect).fov * 1.25;
+      // From the south, so South Padre Island's skyline sits on the horizon beside the tower.
+      pos = V(90 - 15 * k, 6, 980 - 90 * k);
+      const frA = this._frame(pos, [V(0, 0, 0), V(0, 152, 0), V(-23, 160, 0), V(-25, 0, 40), V(420, 60, -7000)], aspect);
+      target = pos.clone().addScaledVector(frA.dir, 1000);
+      fov = frA.fov * 1.15;
       if (t > 2.4) pos.add(shake(0.06 * smoothstep(2.4, 4.6, t)));
       focus = V(-10, 60, 0);
     } else if (t < INTRO_LIFTOFF + 4.2) {
@@ -279,7 +340,7 @@ export class GameRenderer {
       pos = V(190, 4, 290);
       const pts = [bBot.clone().add(V(0, -6, 0)), sTop, V(-18, 150, 0), V(0, 10, 0)];
       const fr = this._frame(pos, pts, aspect);
-      target = pos.clone().add(fr.dir);
+      target = pos.clone().addScaledVector(fr.dir, 1000);
       fov = clamp(fr.fov * 1.12, 20, 62);
       pos.add(shake(0.18 * (1 - tt / 4.2)));
       focus = V(0, 60, 0);
@@ -288,17 +349,18 @@ export class GameRenderer {
       pos = V(1250, 12, 1650);
       const pts = [bBot.clone().add(V(-bAx.x * 50, -bAx.y * 50, 0)), sTop];
       const fr = this._frame(pos, pts, aspect);
-      target = pos.clone().add(fr.dir);
+      target = pos.clone().addScaledVector(fr.dir, 1000);
       fov = clamp(fr.fov * 1.35, 1.2, 40);
       focus = stackMid;
       shadowSpan = 110;
     } else if (t < INTRO_STAGING + 6.2) {
       // D: side-on to the flight path for hot staging, so the separation reads left/right.
       const anchor = this._stageAnchor || (this._stageAnchor = bTop.clone());
-      pos = V(anchor.x - 40, anchor.y - 70, 360);
+      // above the stack, looking down across the Earth behind it
+      pos = V(anchor.x - 60, anchor.y + 120, 380);
       const pts = [bBot, bTop, sBot, sTop];
       const fr = this._frame(pos, pts, aspect);
-      target = pos.clone().add(fr.dir);
+      target = pos.clone().addScaledVector(fr.dir, 1000);
       const want = clamp(fr.fov * 1.45, 16, 70);
       this._stageFov = this._stageFov ? this._stageFov + (want - this._stageFov) * Math.min(1, dt * 2.5) : want;
       fov = this._stageFov;
@@ -309,7 +371,7 @@ export class GameRenderer {
       const bc = V(b.pos.x + bAx.x * 35, b.pos.y + bAx.y * 35, 0);
       pos = bc.clone().add(V(70, 18, 175));
       const fr = this._frame(pos, [bBot, bTop], aspect);
-      target = pos.clone().add(fr.dir);
+      target = pos.clone().addScaledVector(fr.dir, 1000);
       fov = clamp(fr.fov * 1.6, 20, 55);
       focus = bc;
       shadowSpan = 60;
