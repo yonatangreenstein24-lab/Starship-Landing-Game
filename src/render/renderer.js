@@ -121,7 +121,7 @@ export class GameRenderer {
     this._adaptResolution();
     this.time += dt;
     const t = this.time;
-    updateSite(this.site, game.tower);
+    updateSite(this.site, game.tower, game.rules);
     this.boom.visible = !(view.camera === 'tower' && !game.intro && game.phase !== 'interlude');
 
     let focus, shadowSpan = 150;

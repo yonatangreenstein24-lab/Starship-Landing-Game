@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../src/sim/mission.js';
 import { INTRO_DURATION } from '../src/sim/intro.js';
-import { TOWER, VEHICLES, DEG } from '../src/sim/constants.js';
+import { TOWER, VEHICLES, DEG, DIFFICULTY, catchRules } from '../src/sim/constants.js';
 import { createVehicle, pinPoint } from '../src/sim/vehicle.js';
 import { createTower, evaluateCatch } from '../src/sim/tower.js';
 import { flyStage, keysToInput } from './pilot.mjs';
@@ -12,9 +12,10 @@ const ALL_OFF = { stability: false, throttle: false, approach: false, flip: fals
 const ALL_ON = { stability: true, throttle: true, approach: true, flip: true };
 const DEFAULT = { stability: true, throttle: true, approach: false, flip: true };
 
-function atStage(stage, assists = DEFAULT) {
+function atStage(stage, assists = DEFAULT, difficulty = 'normal') {
   const g = new Game();
   g.assists = { ...assists };
+  g.setDifficulty(difficulty);
   g.skipIntro();
   if (stage === 'ship') g._enterBriefing('ship');
   g.startFlight();
@@ -196,5 +197,58 @@ test('reentry starts high and keeps the high-altitude part short', () => {
     while (g.phase === 'flight' && g.vehicle.pos.y > 2500) { g.step(1 / 60, {}); real += 1 / 60; }
     assert.ok(VEHICLES[stage].start.pos.y > 10000);
     assert.ok(real < 40, `${stage}: ${real.toFixed(0)} s real time above 2.5 km`);
+  }
+});
+
+// ---------------------------------------------------------------- difficulty
+
+test('Normal difficulty uses exactly the original catch rules', () => {
+  const r = catchRules('normal');
+  for (const k of ['catchXTol', 'catchZTol', 'maxDescent', 'maxHoriz', 'maxTilt']) assert.equal(r[k], TOWER[k], k);
+  assert.equal(new Game().difficulty, 'normal');
+});
+
+test('Easy accepts a firmer, wider catch that Normal rejects', () => {
+  const tower = createTower(VEHICLES.booster.armTop);
+  tower.angle = [0, 0];
+  const v = createVehicle('booster');
+  v.theta = 0; v.phi = 0;
+  v.pos = { x: 4.8, y: tower.top - VEHICLES.booster.pinOffset, z: 1.9 };
+  v.vel = { x: 0, y: -6.5, z: 0 };
+  assert.equal(evaluateCatch(v, tower, catchRules('normal')).ok, false);
+  assert.equal(evaluateCatch(v, tower, catchRules('easy')).ok, true);
+  v.vel.y = -7.5;
+  assert.equal(evaluateCatch(v, tower, catchRules('easy')).ok, false, 'Easy still has a descent limit');
+});
+
+test('Easy never flies for you: no input with all assists off still crashes', () => {
+  for (const stage of ['booster', 'ship']) {
+    const g = atStage(stage, ALL_OFF, 'easy');
+    flyNoInput(g);
+    assert.equal(g.phase, 'crashed', `${stage}: ${JSON.stringify(g.outcome)}`);
+  }
+});
+
+test('Easy gives more propellant, calm air and slow motion near the tower', () => {
+  const easy = atStage('booster', DEFAULT, 'easy');
+  const normal = atStage('booster', DEFAULT, 'normal');
+  for (const g of [easy, normal]) g.vehicle.throttle = 1;
+  for (let i = 0; i < 60 * 5; i++) { easy.step(1 / 60, { thrUp: true }); normal.step(1 / 60, { thrUp: true }); }
+  assert.ok(easy.vehicle.fuel > normal.vehicle.fuel, 'burns propellant more slowly');
+  const g = atStage('booster', DEFAULT, 'easy');
+  let slow = false;
+  while (g.phase === 'flight') { g.step(1 / 60, {}); if (g.timeWarp < 0.7) { slow = true; break; } }
+  assert.ok(slow, 'clock slows during the final approach');
+});
+
+test('both catches can be flown on every difficulty', () => {
+  for (const d of Object.keys(DIFFICULTY)) {
+    const g = atStage('booster', DEFAULT, d);
+    flyStage(g);
+    assert.equal(g.phase, 'caught', `${d} booster: ${JSON.stringify(g.outcome)}`);
+    g.continue(); g.continue(); g.startFlight();
+    flyStage(g);
+    assert.equal(g.phase, 'complete', `${d} ship: ${JSON.stringify(g.outcome)}`);
+    assert.equal(g.checkpoint.ship.difficulty, d);
   }
 });

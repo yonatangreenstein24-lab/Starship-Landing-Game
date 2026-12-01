@@ -3,7 +3,7 @@
 // Crashes go to 'crashed' with a plain-English outcome; retry() restarts the
 // current vehicle just before its reentry and keeps the booster checkpoint.
 
-import { SIM_DT, VEHICLES, DEFAULT_ASSISTS, TOWER, timeWarpFor, DEG } from './constants.js';
+import { SIM_DT, VEHICLES, DEFAULT_ASSISTS, DEFAULT_DIFFICULTY, DIFFICULTY, catchRules, TOWER, timeWarpFor, DEG } from './constants.js';
 import { createVehicle, stepVehicle, pinHeight, pinPoint, bodyAxis, tiltFromVertical } from './vehicle.js';
 import { createTower, stepTower, evaluateCatch, checkCollisions } from './tower.js';
 import { INTRO_DURATION, introPose } from './intro.js';
@@ -14,6 +14,7 @@ const INTERLUDE_DURATION = 4.5;
 export class Game {
   constructor() {
     this.assists = { ...DEFAULT_ASSISTS };
+    this.difficulty = DEFAULT_DIFFICULTY;
     this.paused = false;
     this.restartMission();
   }
@@ -90,6 +91,15 @@ export class Game {
     }
   }
 
+  /** Catch tolerances and conditions for the current difficulty. */
+  get rules() { return catchRules(this.difficulty); }
+
+  setDifficulty(key) {
+    if (!(key in DIFFICULTY) || key === this.difficulty) return;
+    this.difficulty = key;
+    this.emit('difficulty', { key });
+  }
+
   toggleAssist(name) {
     if (name in this.assists) {
       this.assists[name] = !this.assists[name];
@@ -139,7 +149,7 @@ export class Game {
   _stepPhysics(dt, input, frozenVehicle) {
     const v = this.vehicle;
     if (!v) return;
-    this.timeWarp = this.phase === 'flight' ? timeWarpFor(v.pos.y) : 1;
+    this.timeWarp = this.phase === 'flight' ? timeWarpFor(v.pos.y) * this._slowMo(v) : 1;
     this._acc += dt * this.timeWarp;
     const zero = { pitch: 0, roll: 0, thrUp: false, thrDown: false };
     while (this._acc >= SIM_DT) {
@@ -155,11 +165,14 @@ export class Game {
       if (!flying && !v.destroyed) { v.throttle = 0; }
       const t = this.missionTime;
       const lowFactor = Math.min(1, Math.max(0.35, v.pos.y / 3000));
+      const rules = this.rules;
+      const wind = rules.windScale;
       const env = {
-        gustX: 0.22 * lowFactor * Math.sin(t * 0.31 + 1.7) + 0.08 * Math.sin(t * 1.13),
-        gustZ: 0.2 * lowFactor * Math.sin(t * 0.23 + 0.4) + 0.07 * Math.sin(t * 0.97 + 2),
-        torqueX: 0.5 * DEG * Math.sin(t * 0.7 + 0.3),
-        torqueZ: 0.5 * DEG * Math.sin(t * 0.53 + 1.1),
+        gustX: wind * (0.22 * lowFactor * Math.sin(t * 0.31 + 1.7) + 0.08 * Math.sin(t * 1.13)),
+        gustZ: wind * (0.2 * lowFactor * Math.sin(t * 0.23 + 0.4) + 0.07 * Math.sin(t * 0.97 + 2)),
+        torqueX: wind * 0.5 * DEG * Math.sin(t * 0.7 + 0.3),
+        torqueZ: wind * 0.5 * DEG * Math.sin(t * 0.53 + 1.1),
+        fuelScale: rules.fuelScale,
       };
       stepVehicle(v, flying ? input : zero, this.assists, env, SIM_DT);
       if (flying) this.flightT += SIM_DT;
@@ -176,7 +189,7 @@ export class Game {
     const flying = this.phase === 'flight';
     // Catch: pins reach the arm tops.
     if (flying && this._prevPin > top && pin <= top) {
-      const res = evaluateCatch(v, this.tower);
+      const res = evaluateCatch(v, this.tower, this.rules);
       if (res && res.ok) { this._caught(v); this._prevPin = pin; return; }
       if (res && !res.ok) { this._crash(res, true); this._prevPin = pin; return; }
     }
@@ -192,6 +205,16 @@ export class Game {
     if (flying && pin < top - TOWER.missBelow) {
       this._crash(this._missReason(v), false);
     }
+  }
+
+  // Easier difficulties slow the clock during the final approach, for more time to react.
+  _slowMo(v) {
+    const k = this.rules.slowMo;
+    if (k >= 1) return 1;
+    const pp = pinPoint(v);
+    const h = pp.y - this.tower.top;
+    const near = Math.min(1, Math.max(0, (450 - h) / 200)) * (Math.hypot(pp.x - TOWER.catchX, pp.z) < 500 ? 1 : 0);
+    return 1 + (k - 1) * near;
   }
 
   _missReason(v) {
@@ -224,6 +247,7 @@ export class Game {
       fuel: v.fuel,
       flightTime: this.flightT,
       assists: { ...this.assists },
+      difficulty: this.difficulty,
       missionTime: this.missionTime,
     };
     v.vel = { x: 0, y: 0, z: 0 };
@@ -292,6 +316,7 @@ export class Game {
       missionTime: this.missionTime,
       checkpoint: this.checkpoint,
       assists: this.assists,
+      difficulty: this.difficulty,
       tower: this.tower,
       vehicle: v && {
         kind: v.kind, pos: v.pos, vel: v.vel, theta: v.theta, phi: v.phi,

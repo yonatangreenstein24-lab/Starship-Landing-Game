@@ -1,7 +1,7 @@
 // HUD and overlays (DOM). Reads game state each frame; never changes flight
 // state itself except through the action callbacks it is given.
 
-import { TOWER, VEHICLES, ASSIST_INFO, DEG } from '../sim/constants.js';
+import { TOWER, VEHICLES, ASSIST_INFO, DIFFICULTY, DEG } from '../sim/constants.js';
 import { pinHeight, pinPoint, tiltFromVertical, bodyAxis } from '../sim/vehicle.js';
 
 const $ = (id) => document.getElementById(id);
@@ -46,11 +46,23 @@ export class Hud {
       $(id).innerHTML = Object.entries(ASSIST_INFO).map(([name, a]) =>
         `<button class="assist-item" type="button" data-assist="${name}"><kbd>${a.key}</kbd><span class="nm">${a.label} assist<span class="st"></span></span><span class="ex">${a.text}</span></button>`).join('');
     }
+    for (const id of ['brief-diff', 'pause-diff']) {
+      $(id).innerHTML = Object.values(DIFFICULTY).map((d) =>
+        `<button class="diff-item" type="button" data-diff="${d.key}" aria-pressed="false"><span class="nm">${d.label}</span><span class="ex">${d.text}</span></button>`).join('');
+    }
+    this.limitsFor = null;
+  }
+
+  // Catch limits for the current difficulty (the same numbers the catch check uses).
+  _limits(rules) {
+    if (this.limitsFor === rules) return;
+    this.limitsFor = rules;
+    const n = (x) => (Math.round(x * 10) / 10).toString();
     const lim = [
-      ['Centre', `±${TOWER.catchZTol} m`],
-      ['Along rails', `±${TOWER.catchXTol} m`],
-      ['Descent', `< ${TOWER.maxDescent} m/s`],
-      ['Tilt', `< ${TOWER.maxTilt / DEG}°`],
+      ['Centre', `±${n(rules.catchZTol)} m`],
+      ['Along rails', `±${n(rules.catchXTol)} m`],
+      ['Descent', `< ${n(rules.maxDescent)} m/s`],
+      ['Tilt', `< ${Math.round(rules.maxTilt / DEG)}°`],
     ];
     $('brief-limits').innerHTML = lim.map(([a, b]) => `<div><span class="label">${a}</span><b>${b}</b></div>`).join('');
   }
@@ -67,6 +79,8 @@ export class Hud {
     for (const id of ['btn-restart-brief', 'btn-restart-crash', 'btn-restart-win', 'btn-restart-pause']) on(id, a.restart);
     document.querySelectorAll('[data-assist]').forEach((el) =>
       el.addEventListener('click', (e) => { e.preventDefault(); a.toggleAssist(el.dataset.assist); a.refocus(); }));
+    document.querySelectorAll('[data-diff]').forEach((el) =>
+      el.addEventListener('click', (e) => { e.preventDefault(); a.setDifficulty(el.dataset.diff); a.refocus(); }));
     $('focus-card').addEventListener('click', () => a.refocus());
   }
 
@@ -81,6 +95,9 @@ export class Hud {
     if (ev.type === 'assist') {
       const info = ASSIST_INFO[ev.name];
       this.toast(`${info.label} assist ${ev.on ? 'on' : 'off'}`, info.text);
+    } else if (ev.type === 'difficulty') {
+      const d = DIFFICULTY[ev.key];
+      this.toast(`Difficulty: ${d.label}`, d.text);
     } else if (ev.type === 'fuel-out') {
       this.toast('Out of propellant', 'The engines have shut down.');
     }
@@ -124,6 +141,12 @@ export class Hud {
     if (ph === 'interlude') $('interlude-clock').textContent = fmtClock(game.missionTime);
 
     // Assist chips
+    this._limits(game.rules);
+    document.querySelectorAll('[data-diff]').forEach((el) => {
+      const on = el.dataset.diff === game.difficulty;
+      el.classList.toggle('on', on);
+      el.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
     document.querySelectorAll('[data-assist]').forEach((el) => {
       const onA = game.assists[el.dataset.assist];
       el.classList.toggle('on', onA); el.classList.toggle('off', !onA);
@@ -161,9 +184,11 @@ export class Hud {
         `<div><span class="label">Ship fuel left</span><b>${Math.round(s.fuel * 100)}%</b></div>`;
       const offAll = (a) => !a.stability && !a.throttle && !a.approach && (a.flip === false);
       const assistsUsed = (a) => Object.entries(a).filter(([, x]) => x).map(([k]) => ASSIST_INFO[k].label).join(', ') || 'none';
-      $('complete-assists').textContent = offAll(b.assists) && offAll(s.assists)
+      const dl = (r) => (DIFFICULTY[r.difficulty] || DIFFICULTY.normal).label;
+      const diffText = dl(b) === dl(s) ? `Difficulty: ${dl(s)}.` : `Difficulty: booster ${dl(b)}, ship ${dl(s)}.`;
+      $('complete-assists').textContent = (offAll(b.assists) && offAll(s.assists)
         ? 'Flown with every flight assist off.'
-        : `Assists at the catch: booster ${assistsUsed(b.assists)}; ship ${assistsUsed(s.assists)}.`;
+        : `Assists at the catch: booster ${assistsUsed(b.assists)}; ship ${assistsUsed(s.assists)}.`) + ` ${diffText}`;
     }
   }
 
@@ -196,10 +221,11 @@ export class Hud {
     $('g-pins').hidden = !near;
     $('v-pins').innerHTML = `${h >= 0 ? '+' : ''}${h.toFixed(h < 50 ? 1 : 0)}<small>m</small>`;
     const close = h < 40;
-    cls('g-desc', close && desc > TOWER.maxDescent ? 'bad' : close && desc > 0 && desc <= TOWER.maxDescent ? 'good' : '');
-    cls('g-hs', close && hs > TOWER.maxHoriz ? 'warn' : '');
+    const R = game.rules;
+    cls('g-desc', close && desc > R.maxDescent ? 'bad' : close && desc > 0 && desc <= R.maxDescent ? 'good' : '');
+    cls('g-hs', close && hs > R.maxHoriz ? 'warn' : '');
     cls('g-fuel', v.fuel < 0.15 ? 'bad' : v.fuel < 0.3 ? 'warn' : '');
-    cls('g-tilt', close && tiltFromVertical(v) > TOWER.maxTilt ? 'warn' : '');
+    cls('g-tilt', close && tiltFromVertical(v) > R.maxTilt ? 'warn' : '');
     $('tm-phase').textContent = phaseName(game, v);
 
     const t = game.tower;
@@ -214,8 +240,9 @@ export class Hud {
       missed: 'No catch',
     }[t.status];
     const w = $('warp-pill');
-    w.hidden = !(game.phase === 'flight' && game.timeWarp > 1.05);
-    w.textContent = `Time ×${game.timeWarp.toFixed(1)}`;
+    const tw = game.timeWarp;
+    w.hidden = !(game.phase === 'flight' && (tw > 1.05 || tw < 0.95));
+    w.textContent = tw < 0.95 ? `Slow motion ×${tw.toFixed(1)}` : `Time ×${tw.toFixed(1)}`;
   }
 
   _prompt(game, v) {
@@ -247,6 +274,7 @@ export class Hud {
   // Simple catch guide: the box is where the pins must land, the dot is where they are now.
   // Up = toward the tower, right = your right when you face the tower (D).
   _align(game, v) {
+    const R = game.rules;
     const ctx = this.actx;
     const W = this.alignCanvas.width, H = this.alignCanvas.height;
     const pp = pinPoint(v);
@@ -254,7 +282,7 @@ export class Hud {
     const RANGE = 40; // metres from the box to the edge of the guide
     const sc = (W * 0.5 - 24) / RANGE;
     const cx = W / 2, cy = H / 2;
-    const inBox = Math.abs(ex) <= TOWER.catchXTol && Math.abs(ez) <= TOWER.catchZTol;
+    const inBox = Math.abs(ex) <= R.catchXTol && Math.abs(ez) <= R.catchZTol;
     const dist = Math.hypot(ex, ez);
     const near = dist < 60;
     ctx.clearRect(0, 0, W, H);
@@ -263,7 +291,7 @@ export class Hud {
     ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(cx, 12); ctx.lineTo(cx, H - 12); ctx.moveTo(12, cy); ctx.lineTo(W - 12, cy); ctx.stroke();
     // target box (same size the catch check uses)
-    const bw = TOWER.catchZTol * 2 * sc, bh = TOWER.catchXTol * 2 * sc;
+    const bw = R.catchZTol * 2 * sc, bh = R.catchXTol * 2 * sc;
     ctx.fillStyle = inBox ? 'rgba(95,220,143,0.28)' : 'rgba(242,194,48,0.16)';
     ctx.strokeStyle = inBox ? '#5fdc8f' : '#f2c230'; ctx.lineWidth = 4;
     ctx.fillRect(cx - bw / 2, cy - bh / 2, bw, bh);
@@ -290,8 +318,8 @@ export class Hud {
     } else if (inBox) {
       parts.push('Hold here');
     } else {
-      const fb = Math.abs(ex) > TOWER.catchXTol ? (ex > 0 ? `↑ ${Math.round(Math.abs(ex))} m  W` : `↓ ${Math.round(Math.abs(ex))} m  S`) : '';
-      const lr = Math.abs(ez) > TOWER.catchZTol ? (ez > 0 ? `→ ${Math.abs(ez).toFixed(Math.abs(ez) < 10 ? 1 : 0)} m  D` : `← ${Math.abs(ez).toFixed(Math.abs(ez) < 10 ? 1 : 0)} m  A`) : '';
+      const fb = Math.abs(ex) > R.catchXTol ? (ex > 0 ? `↑ ${Math.round(Math.abs(ex))} m  W` : `↓ ${Math.round(Math.abs(ex))} m  S`) : '';
+      const lr = Math.abs(ez) > R.catchZTol ? (ez > 0 ? `→ ${Math.abs(ez).toFixed(Math.abs(ez) < 10 ? 1 : 0)} m  D` : `← ${Math.abs(ez).toFixed(Math.abs(ez) < 10 ? 1 : 0)} m  A`) : '';
       if (fb) parts.push(fb);
       if (lr) parts.push(lr);
     }

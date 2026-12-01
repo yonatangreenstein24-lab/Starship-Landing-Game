@@ -24,7 +24,12 @@ try {
   console.error(err);
 }
 
+// Difficulty is remembered between visits (per browser); the game works the same without storage.
+const DIFF_KEY = 'starship-landing-difficulty';
+try { const saved = localStorage.getItem(DIFF_KEY); if (saved) game.setDifficulty(saved); } catch { /* storage unavailable */ }
+
 const actions = {
+  setDifficulty: (key) => { game.setDifficulty(key); try { localStorage.setItem(DIFF_KEY, game.difficulty); } catch { /* ignore */ } },
   skip: () => game.skipIntro(),
   start: () => { game.paused = false; game.startFlight(); },
   retry: () => { game.paused = false; game.retry(); },

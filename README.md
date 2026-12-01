@@ -31,6 +31,10 @@ A crash shows the main reason in plain English. **Retry** restarts the vehicle y
 
 Manual Starship flip (Flip assist off): at about 1 km **raise throttle above 25% and hold S**. S with the engines off only brakes the glide. Stay a little short of the tower before the flip – it carries you forward.
 
+### Difficulty
+
+Pick **Easy**, **Relaxed** or **Normal** on the briefing card (or in the pause menu); the choice is remembered. Easier levels never fly for you. They widen the catch window, let the arms take a firmer and less precise landing, add propellant, calm the wind, and slow the clock during the final approach (Easy ×0.6, Relaxed ×0.8). Normal is the original challenge, and the catch rule below is for Normal. The catch rails, the 3D catch guide and the HUD box all resize to the active level. Settings live in `DIFFICULTY` in `src/sim/constants.js`.
+
 ### Catch rule
 
 The pins must reach the arm tops while the vehicle is upright (< 6°), within 1.6 m of centre between the arms, within 4 m of the middle of the yellow catch rails, descending slower than 4.5 m/s and moving sideways slower than 3 m/s. The yellow rails drawn on the arms and the dashed box in the alignment display are generated from the same constants (`TOWER` in `src/sim/constants.js`) that the catch check uses.

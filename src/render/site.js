@@ -142,11 +142,13 @@ function buildArm(side, mat, plateMat) {
   g.add(rail);
   // end stops just outside the window
   const stopMat = new THREE.MeshStandardMaterial({ color: 0xf2c230, roughness: 0.5 });
+  const stops = [];
   for (const d of [d0 - 0.45, d1 + 0.45]) {
     const b = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.75, 1.15), stopMat);
     b.position.set(d, 0.1, railZ);
     b.castShadow = true;
     g.add(b);
+    stops.push(b);
   }
   // tip fairing
   const tipShape = new THREE.Shape();
@@ -164,7 +166,7 @@ function buildArm(side, mat, plateMat) {
   marker.position.set((d0 + d1) / 2, 0.035, railZ);
   marker.renderOrder = 3;
   g.add(marker);
-  return { group: g, rail, railMat, marker, railZ, d0, d1 };
+  return { group: g, rail, railMat, marker, railZ, d0, d1, stops, baseLen: d1 - d0, railTol: TOWER.catchXTol };
 }
 
 export function buildSite(scene) {
@@ -400,8 +402,19 @@ export function buildSite(scene) {
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _d = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
 
-/** Sync tower meshes with sim tower state. */
-export function updateSite(s, tower) {
+/** Sync tower meshes with sim tower state; rails follow the difficulty's catch window. */
+export function updateSite(s, tower, rules = TOWER) {
+  for (const arm of s.arms) {
+    if (arm.railTol === rules.catchXTol) continue;
+    arm.railTol = rules.catchXTol;
+    arm.d0 = TOWER.catchX - rules.catchXTol - TOWER.faceX;
+    arm.d1 = TOWER.catchX + rules.catchXTol - TOWER.faceX;
+    arm.rail.scale.x = (arm.d1 - arm.d0) / arm.baseLen;
+    arm.rail.position.x = (arm.d0 + arm.d1) / 2;
+    arm.rail.material.map.repeat.x = 3 * arm.rail.scale.x;
+    arm.stops[0].position.x = arm.d0 - 0.45;
+    arm.stops[1].position.x = arm.d1 + 0.45;
+  }
   const cy = tower.top - tower.dip;
   s.carriage.position.y = cy;
   for (let i = 0; i < 2; i++) {

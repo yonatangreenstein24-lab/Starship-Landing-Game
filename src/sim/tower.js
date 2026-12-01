@@ -124,7 +124,7 @@ const fmt = (n, d = 1) => Math.abs(n).toFixed(d);
  * Returns null when the vehicle is not over the arms (it keeps flying),
  * otherwise { ok, reason, detail }.
  */
-export function evaluateCatch(v, tower) {
+export function evaluateCatch(v, tower, rules = TOWER) {
   if (!overArms(v)) return null;
   const pp = pinPoint(v);
   const dx = pp.x - TOWER.catchX;
@@ -132,25 +132,25 @@ export function evaluateCatch(v, tower) {
   const tilt = tiltFromVertical(v);
   const descent = -v.vel.y;
   const horiz = Math.hypot(v.vel.x, v.vel.z);
-  if (tilt > TOWER.maxTilt) {
-    return { ok: false, reason: `Tilted ${fmt(tilt / DEG, 0)}° at the arms`, detail: `The vehicle must be within ${TOWER.maxTilt / DEG}° of upright so both catch pins land level. Let go of W/A/S/D a few seconds earlier so it can straighten up.` };
+  if (tilt > rules.maxTilt) {
+    return { ok: false, reason: `Tilted ${fmt(tilt / DEG, 0)}° at the arms`, detail: `The vehicle must be within ${fmt(rules.maxTilt / DEG, 0)}° of upright so both catch pins land level. Let go of W/A/S/D a few seconds earlier so it can straighten up.` };
   }
-  if (Math.abs(dz) > TOWER.catchZTol) {
+  if (Math.abs(dz) > rules.catchZTol) {
     const side = dz > 0 ? 'left' : 'right';
     const key = dz > 0 ? 'D' : 'A';
-    return { ok: false, reason: `${fmt(dz)} m ${side} of centre`, detail: `One catch pin missed its arm. Stay within ${TOWER.catchZTol} m of centre; tap ${key} earlier to drift back into the middle of the gap.` };
+    return { ok: false, reason: `${fmt(dz)} m ${side} of centre`, detail: `One catch pin missed its arm. Stay within ${rules.catchZTol} m of centre; tap ${key} earlier to drift back into the middle of the gap.` };
   }
-  if (dx < -TOWER.catchXTol) {
+  if (dx < -rules.catchXTol) {
     return { ok: false, reason: `${fmt(dx)} m too close to the tower`, detail: `The pins came down behind the yellow catch rails. Use S to ease back out toward the rails.` };
   }
-  if (dx > TOWER.catchXTol) {
+  if (dx > rules.catchXTol) {
     return { ok: false, reason: `${fmt(dx)} m too far out along the arms`, detail: `The pins came down in front of the yellow catch rails. Use W to move in toward the tower before the final drop.` };
   }
-  if (descent > TOWER.maxDescent) {
-    return { ok: false, reason: `Came down at ${fmt(descent)} m/s`, detail: `The arms can absorb at most ${TOWER.maxDescent} m/s. Add throttle (Up Arrow) sooner so you arrive slowly.` };
+  if (descent > rules.maxDescent) {
+    return { ok: false, reason: `Came down at ${fmt(descent)} m/s`, detail: `The arms can absorb at most ${rules.maxDescent} m/s. Add throttle (Up Arrow) sooner so you arrive slowly.` };
   }
-  if (horiz > TOWER.maxHoriz) {
-    return { ok: false, reason: `Sliding sideways at ${fmt(horiz)} m/s`, detail: `The arms need horizontal motion under ${TOWER.maxHoriz} m/s. Cancel drift earlier: tilt against it and wait for it to bleed off.` };
+  if (horiz > rules.maxHoriz) {
+    return { ok: false, reason: `Sliding sideways at ${fmt(horiz)} m/s`, detail: `The arms need horizontal motion under ${rules.maxHoriz} m/s. Cancel drift earlier: tilt against it and wait for it to bleed off.` };
   }
   return { ok: true };
 }

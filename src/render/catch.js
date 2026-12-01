@@ -51,7 +51,8 @@ export function updateCatchGuide(cg, site, model, game, dt) {
     const h = pp.y - game.tower.top;
     const horiz = Math.hypot(pp.x - TOWER.catchX, pp.z);
     want = smooth(95, 55, h) * smooth(75, 40, horiz) * (h > -1 ? 1 : 0);
-    ok = Math.abs(pp.x - TOWER.catchX) <= TOWER.catchXTol && Math.abs(pp.z) <= TOWER.catchZTol && tiltFromVertical(v) <= TOWER.maxTilt;
+    const R = game.rules || TOWER;
+    ok = Math.abs(pp.x - TOWER.catchX) <= R.catchXTol && Math.abs(pp.z) <= R.catchZTol && tiltFromVertical(v) <= R.maxTilt;
   }
   cg.vis += (want - cg.vis) * Math.min(1, dt * 6);
   if (game.tower.status === 'caught') cg.flash = Math.max(0, cg.flash - dt * 0.8);
@@ -64,6 +65,8 @@ export function updateCatchGuide(cg, site, model, game, dt) {
   cg.group.visible = cg.vis > 0.01;
   const top = game.tower.top - game.tower.dip;
   cg.win.position.set(0, top + 0.25, 0);
+  const RR = game.rules || TOWER;
+  cg.win.scale.set(RR.catchXTol / TOWER.catchXTol, 1, RR.catchZTol / TOWER.catchZTol);
   if (cg.group.visible) {
     model.root.updateMatrixWorld();
     for (let i = 0; i < 2; i++) {

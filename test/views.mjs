@@ -29,9 +29,11 @@ page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 await page.goto(PAGE);
 await page.waitForFunction(() => window.__starship);
 await page.addScriptTag({ content: pilotJs });
+if (process.env.DIFF) await page.evaluate((d) => { window.__diff = d; }, process.env.DIFF); // easy | relaxed | normal
 await page.evaluate(() => {
   const S = window.__starship;
   S.setManual(true);
+  if (window.__diff) S.game.setDifficulty(window.__diff);
   if (S.renderer) S.renderer.setFixedPixelRatio(1);
   S.setRenderPaused(true);
   // Hide overlays so the 3D view is visible; the HUD stays.

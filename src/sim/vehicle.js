@@ -156,7 +156,7 @@ export function throttleAssistValue(v, aDragY) {
  * Advance one vehicle by dt seconds.
  * input: { pitch: -1..1 (W=+1), roll: -1..1 (D=+1), thrUp: bool, thrDown: bool }
  * assists: { stability, throttle, approach, flip }
- * env: { gustX, gustZ }
+ * env: { gustX, gustZ, torqueX, torqueZ, fuelScale }
  */
 export function stepVehicle(v, input, assists, env, dt) {
   if (v.caught || v.destroyed) return;
@@ -324,7 +324,7 @@ export function stepVehicle(v, input, assists, env, dt) {
   v.pos.x += v.vel.x * dt; v.pos.y += v.vel.y * dt; v.pos.z += v.vel.z * dt;
 
   if (lit) {
-    v.fuel = Math.max(0, v.fuel - (v.throttle / spec.fuelSeconds) * dt);
+    v.fuel = Math.max(0, v.fuel - (v.throttle / (spec.fuelSeconds * (env.fuelScale || 1))) * dt);
     if (v.fuel <= 0) { v.outOfFuel = true; v.lit = false; }
   }
 

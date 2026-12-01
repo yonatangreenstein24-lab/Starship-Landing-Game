@@ -118,6 +118,32 @@ export const ASSIST_INFO = {
   },
 };
 
+// Difficulty: how forgiving the catch and the conditions are. It never steers, throttles
+// or flips for you (that stays with you and the flight assists). Normal is the original game.
+// The catch rails, the 3D catch guide and the HUD box are all drawn from the active rules.
+export const DIFFICULTY = {
+  easy: {
+    key: 'easy', label: 'Easy',
+    text: 'Wider catch window, arms that take a harder landing, 60% more propellant, no wind, and slow motion near the tower.',
+    catchXTol: 6.0, catchZTol: 2.2, maxDescent: 7.0, maxHoriz: 5.0, maxTilt: 10 * DEG,
+    fuelScale: 1.6, windScale: 0, slowMo: 0.6,
+  },
+  relaxed: {
+    key: 'relaxed', label: 'Relaxed',
+    text: 'A somewhat wider catch window, 30% more propellant, lighter wind, and a little slow motion near the tower.',
+    catchXTol: 5.0, catchZTol: 1.9, maxDescent: 6.0, maxHoriz: 4.0, maxTilt: 8 * DEG,
+    fuelScale: 1.3, windScale: 0.5, slowMo: 0.8,
+  },
+  normal: {
+    key: 'normal', label: 'Normal',
+    text: 'The full challenge: tight catch window, real-time approach, normal wind and propellant.',
+    catchXTol: TOWER.catchXTol, catchZTol: TOWER.catchZTol, maxDescent: TOWER.maxDescent, maxHoriz: TOWER.maxHoriz, maxTilt: TOWER.maxTilt,
+    fuelScale: 1, windScale: 1, slowMo: 1,
+  },
+};
+export const DEFAULT_DIFFICULTY = 'normal';
+export function catchRules(key) { return DIFFICULTY[key] || DIFFICULTY[DEFAULT_DIFFICULTY]; }
+
 export const DEFAULT_ASSISTS = { stability: true, throttle: true, approach: false, flip: true };
 
 export function airDensity(h) {
