@@ -67,10 +67,10 @@ body { background: var(--sky); color: var(--ink); font-family: var(--f-body); ov
 .tag { font-size: 10px; letter-spacing: 0.16em; color: var(--rail); margin-left: 6px; }
 
 /* bottom-right: alignment scope */
-#hud-align { right: calc(18px + env(safe-area-inset-right, 0px)); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); width: 236px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px 10px; display: grid; gap: 6px; }
-#hud-align canvas { width: 216px; height: 216px; display: block; }
+#hud-align { right: calc(18px + env(safe-area-inset-right, 0px)); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); width: 196px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px 10px; display: grid; gap: 6px; }
+#hud-align canvas { width: 176px; height: 176px; display: block; }
 #hud-align .head { display: flex; justify-content: space-between; align-items: baseline; }
-#align-msg { font-size: 15px; font-weight: 600; letter-spacing: 0.04em; min-height: 19px; }
+#align-msg { font-size: 19px; text-align: center; font-weight: 600; letter-spacing: 0.04em; min-height: 19px; }
 #align-msg.good { color: var(--go); }
 #align-msg.warn { color: var(--warn); }
 
@@ -135,8 +135,8 @@ body { background: var(--sky); color: var(--ink); font-family: var(--f-body); ov
 #build-tag { position: fixed; right: calc(8px + env(safe-area-inset-right, 0px)); bottom: calc(4px + env(safe-area-inset-bottom, 0px)); font-family: var(--f-display); font-size: 10px; letter-spacing: 0.1em; color: var(--faint); pointer-events: none; }
 @media (max-width: 760px) {
   #hud-assists { display: none; }
-  #hud-align { width: 170px; }
-  #hud-align canvas { width: 150px; height: 150px; }
+  #hud-align { width: 150px; }
+  #hud-align canvas { width: 130px; height: 130px; }
   .gauges { max-width: calc(100vw - 220px); }
   .g { min-width: 72px; padding: 5px 8px; }
   .g .v { font-size: 20px; }
@@ -175,7 +175,7 @@ body { background: var(--sky); color: var(--ink); font-family: var(--f-body); ov
 </div>
 
 <div class="hud" id="hud-align" hidden>
-  <div class="head"><span class="label">Catch alignment · top view</span><span class="small num" id="align-range">50 m</span></div>
+  <div class="head"><span class="label">Line up with the box</span></div>
   <canvas id="align-canvas" width="432" height="432"></canvas>
   <div id="align-msg">—</div>
 </div>
