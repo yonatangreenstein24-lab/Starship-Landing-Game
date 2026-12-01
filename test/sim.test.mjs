@@ -221,12 +221,24 @@ test('Easy accepts a firmer, wider catch that Normal rejects', () => {
   assert.equal(evaluateCatch(v, tower, catchRules('easy')).ok, false, 'Easy still has a descent limit');
 });
 
-test('Easy never flies for you: no input with all assists off still crashes', () => {
-  for (const stage of ['booster', 'ship']) {
-    const g = atStage(stage, ALL_OFF, 'easy');
+test('easier levels never fly for you: no input with all assists off still crashes', () => {
+  for (const d of ['beginner', 'easy']) for (const stage of ['booster', 'ship']) {
+    const g = atStage(stage, ALL_OFF, d);
     flyNoInput(g);
-    assert.equal(g.phase, 'crashed', `${stage}: ${JSON.stringify(g.outcome)}`);
+    assert.equal(g.phase, 'crashed', `${d} ${stage}: ${JSON.stringify(g.outcome)}`);
   }
+});
+
+test('Beginner starts lined up and drift fades near the tower without steering', () => {
+  const g = atStage('booster', DEFAULT, 'beginner');
+  assert.equal(Math.abs(g.vehicle.pos.z), 0, 'starts on the tower line');
+  assert.equal(Math.abs(g.vehicle.vel.z), 0);
+  // Put it near the tower drifting sideways with no input: the drift fades, it isn't pulled to centre.
+  const v = g.vehicle;
+  v.pos = { x: 20, y: 200, z: 12 }; v.vel = { x: 0, y: -6, z: 3 };
+  for (let i = 0; i < 60 * 6; i++) g.step(1 / 60, {});
+  assert.ok(Math.abs(v.vel.z) < 1.2, `sideways drift faded (${v.vel.z.toFixed(2)} m/s)`);
+  assert.ok(v.pos.z > 12, 'it kept the offset it drifted to (no pull toward the gap)');
 });
 
 test('Easy gives more propellant, calm air and slow motion near the tower', () => {
@@ -250,5 +262,16 @@ test('both catches can be flown on every difficulty', () => {
     flyStage(g);
     assert.equal(g.phase, 'complete', `${d} ship: ${JSON.stringify(g.outcome)}`);
     assert.equal(g.checkpoint.ship.difficulty, d);
+  }
+});
+
+test('Beginner, untouched, arrives near the tower and waits: you still have to line up', () => {
+  for (const stage of ['booster', 'ship']) {
+    const g = atStage(stage, DEFAULT, 'beginner');
+    let t = 0;
+    while (g.phase === 'flight' && t < 150) { g.step(1 / 60, {}); t += 1 / 60; }
+    assert.equal(g.phase, 'flight', `${stage} is still flying (not caught for you)`);
+    const pp = pinPoint(g.vehicle);
+    assert.ok(pp.x > 15 && pp.x < 80, `${stage} waits ${pp.x.toFixed(0)} m out, short of the catch window`);
   }
 });

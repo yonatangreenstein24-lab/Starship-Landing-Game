@@ -34,7 +34,13 @@ Manual Starship flip (Flip assist off): at about 1 km **raise throttle above 25%
 
 ### Difficulty
 
-Pick **Easy**, **Relaxed** or **Normal** on the briefing card (or in the pause menu); the choice is remembered. Easier levels never fly for you. They widen the catch window, let the arms take a firmer and less precise landing, add propellant, calm the wind, and slow the clock during the final approach (Easy ×0.6, Relaxed ×0.8). Normal is the original challenge, and the catch rule below is for Normal. The catch rails, the 3D catch guide and the HUD box all resize to the active level. Settings live in `DIFFICULTY` in `src/sim/constants.js`.
+Pick **Beginner**, **Easy**, **Relaxed** or **Normal** on the briefing card (or in the pause menu). New players start on Beginner, and the choice is remembered. Easier levels never fly for you: left alone, the vehicle crashes (assists off) or hovers short of the tower (default assists) until you line it up.
+
+- **Beginner:** each vehicle starts on course for the tower and arrives a few tens of metres short of the arms. Near the arms, sideways drift stops by itself a moment after you let go of a key. The catch window is huge (±9 m along the rails, ±3.2 m sideways, up to 10 m/s and 15°), with 2.5× propellant, no wind and slow motion (×0.6).
+- **Easy / Relaxed:** wider catch windows, some drift damping near the arms, a closer start, more propellant, calmer wind and some slow motion.
+- **Normal:** the original challenge. The catch rule below is for Normal.
+
+The catch rails, the 3D catch guide and the HUD box all resize to the active level. Settings live in `DIFFICULTY` in `src/sim/constants.js`.
 
 ### Catch rule
 

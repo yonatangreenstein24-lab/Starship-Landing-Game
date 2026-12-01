@@ -26,7 +26,9 @@ try {
 }
 
 // Difficulty is remembered between visits (per browser); the game works the same without storage.
-const DIFF_KEY = 'starship-landing-difficulty';
+// New players (and everyone once, after Beginner was added) start on Beginner.
+const DIFF_KEY = 'starship-landing-difficulty-v2';
+game.setDifficulty('beginner');
 try { const saved = localStorage.getItem(DIFF_KEY); if (saved) game.setDifficulty(saved); } catch { /* storage unavailable */ }
 
 const actions = {

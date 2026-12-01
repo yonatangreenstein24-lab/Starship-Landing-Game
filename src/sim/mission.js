@@ -55,6 +55,10 @@ export class Game {
     this.phase = 'briefing';
     this.phaseT = 0;
     this.vehicle = createVehicle(stage);
+    // Easier levels start closer to the tower's line (sideways offset only).
+    this.vehicle.pos.z *= this.rules.startOffset;
+    this.vehicle.vel.z *= this.rules.startOffset;
+    if (this.rules.startVelX) this.vehicle.vel.x *= this.rules.startVelX[stage] || 1;
     this.tower = createTower(VEHICLES[stage].armTop);
     this.missionTime = VEHICLES[stage].start.missionTime;
     this.outcome = null;
@@ -173,6 +177,7 @@ export class Game {
         torqueX: wind * 0.5 * DEG * Math.sin(t * 0.7 + 0.3),
         torqueZ: wind * 0.5 * DEG * Math.sin(t * 0.53 + 1.1),
         fuelScale: rules.fuelScale,
+        lateralDamp: rules.lateralDamp * this._nearTower(v),
       };
       stepVehicle(v, flying ? input : zero, this.assists, env, SIM_DT);
       if (flying) this.flightT += SIM_DT;
@@ -209,12 +214,22 @@ export class Game {
 
   // Easier difficulties slow the clock during the final approach, for more time to react.
   _slowMo(v) {
-    const k = this.rules.slowMo;
-    if (k >= 1) return 1;
+    const r = this.rules;
+    if (r.slowMo >= 1) return 1;
     const pp = pinPoint(v);
     const h = pp.y - this.tower.top;
-    const near = Math.min(1, Math.max(0, (450 - h) / 200)) * (Math.hypot(pp.x - TOWER.catchX, pp.z) < 500 ? 1 : 0);
-    return 1 + (k - 1) * near;
+    const near = Math.min(1, Math.max(0, (r.slowFrom - h) / 200)) * (Math.hypot(pp.x - TOWER.catchX, pp.z) < r.slowFrom + 100 ? 1 : 0);
+    return 1 + (r.slowMo - 1) * near;
+  }
+
+  // 0 far from the tower, 1 in the final approach (used for drift damping on easier levels).
+  _nearTower(v) {
+    const pp = pinPoint(v);
+    const h = pp.y - this.tower.top;
+    const horiz = Math.hypot(pp.x - TOWER.catchX, pp.z);
+    const a = Math.min(1, Math.max(0, (320 - h) / 150));
+    const b = Math.min(1, Math.max(0, (170 - horiz) / 80));
+    return a * b;
   }
 
   _missReason(v) {
