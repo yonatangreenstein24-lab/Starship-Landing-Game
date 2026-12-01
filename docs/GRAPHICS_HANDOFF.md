@@ -7,7 +7,7 @@ The renderer only reads game state; flight, catch and mission logic live in `src
 - `src/render/renderer.js` → `GameRenderer.render(game, view, dt)` is called once per frame from `src/main.js`.
   - `game` is the `Game` instance (`src/sim/mission.js`).
   - `view.camera` is `'follow'` or `'tower'` (toggled with C in `main.js`; camera choice never touches flight state).
-- Scene construction: `environment.js` (altitude-aware sky, haze, sun, procedural coastline, ocean, clouds, reflection maps), `site.js` (tower, carriage, chopsticks, launch mount, pad, tank farm), `vehicles.js` (Super Heavy V3 and Starship V3 models, reentry-heating shader), `effects.js` (plumes, plasma sheath, vapour collar, particles), `catch.js` (final-approach catch guide), `textures.js` (procedural canvas textures), `post.js` (bloom and broadcast grade).
+- Scene construction: `environment.js` (altitude-aware sky, haze, sun, procedural coastline, ocean, clouds, reflection maps), `site.js` (tower, carriage, chopsticks, launch mount, pad, tank farm), `vehicles.js` (Super Heavy V3 and Starship V3 models, reentry-heating shader), `effects.js` (plumes, plasma sheath, vapour collar, particles), `catch.js` (final-approach catch guide), `space.js` (Earth from space: globe, atmosphere, stars), `city.js` (South Padre Island, Port Isabel, Starbase village, Brownsville), `textures.js` (procedural canvas textures), `post.js` (bloom and broadcast grade).
 - Cameras live in `renderer.js`: `_introCamera()` (the liftoff and separation shot plan), `_flightCamera()` (follow and tower cameras). Camera smoothing, particles and effect timers are renderer state only.
 
 ## Where the state comes from
@@ -43,3 +43,4 @@ The yellow catch rails (`site.js` → `buildArm`), the dashed window in the HUD 
 - Booster engines in the plume: 33 during the intro ascent, 13 during the landing burn, dropping to the 3 centre engines below ~42% throttle (with hysteresis). Starship shows 3 sea-level engines in flight and all 6 in the intro.
 - The haze on every material is patched into three's fog chunks (`environment.js`) so it matches the sky's horizon at every altitude.
 - `npm run views` renders the key moments (liftoff, separation, both approaches, both captures) in both cameras into `shots/` for visual review.
+- Space shots are renderer-only: from hot staging to the end of the intro, and during the interlude, the ground scene is hidden and `space.js` draws the Earth at 1/100 scale around the camera, with Starbase straight down. The vehicles keep their sim poses. Imagery: NASA Blue Marble (see `src/render/assets/README.md`), embedded by `scripts/build.mjs` as data URLs.
