@@ -39,6 +39,9 @@ async function freshPage() {
   await page.mouse.click(640, 300);
   await page.addScriptTag({ content: pilotJs });
   await page.evaluate(() => window.__starship.setRenderPaused(true));
+  page.startDifficulty = await page.evaluate(() => window.__starship.game.difficulty);
+  // These checks cover the original rules; the easier levels have their own tests.
+  await page.evaluate(() => window.__starship.game.setDifficulty('normal'));
   return page;
 }
 const S = (page) => page.evaluate(() => window.__starship.snapshot());
@@ -79,6 +82,18 @@ async function flyWithKeys(page, { decide = 1 / 30, maxSeconds = 300, aimOffset,
 // ------------------------------------------------------------------ tests
 
 let page = await freshPage();
+
+await check('new players start on Beginner; the difficulty picker switches levels', async () => {
+  const p3 = await freshPage();
+  assert.equal(p3.startDifficulty, 'beginner');
+  await p3.keyboard.press('Space');
+  await nextFrames(p3);
+  await p3.click('#brief-diff [data-diff="easy"]');
+  await nextFrames(p3);
+  assert.equal(await p3.evaluate(() => window.__starship.game.difficulty), 'easy');
+  assert.match(await p3.textContent('#brief-limits'), /±6 m/);
+  await p3.close();
+});
 
 await check('intro plays with a visible Skip button right away', async () => {
   assert.equal((await S(page)).phase, 'intro');

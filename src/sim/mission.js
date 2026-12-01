@@ -178,6 +178,7 @@ export class Game {
         torqueZ: wind * 0.5 * DEG * Math.sin(t * 0.53 + 1.1),
         fuelScale: rules.fuelScale,
         lateralDamp: rules.lateralDamp * this._nearTower(v),
+        ...this._speedCap(v, rules),
       };
       stepVehicle(v, flying ? input : zero, this.assists, env, SIM_DT);
       if (flying) this.flightT += SIM_DT;
@@ -199,7 +200,8 @@ export class Game {
       if (res && !res.ok) { this._crash(res, true); this._prevPin = pin; return; }
     }
     this._prevPin = pin;
-    const hit = checkCollisions(v, this.tower);
+    let hit = checkCollisions(v, this.tower);
+    if (hit && flying && this._softContact(v, hit)) hit = null;
     if (hit) {
       v.destroyed = true;
       v.lit = false;
@@ -220,6 +222,37 @@ export class Game {
     const h = pp.y - this.tower.top;
     const near = Math.min(1, Math.max(0, (r.slowFrom - h) / 200)) * (Math.hypot(pp.x - TOWER.catchX, pp.z) < r.slowFrom + 100 ? 1 : 0);
     return 1 + (r.slowMo - 1) * near;
+  }
+
+  // Easier levels: a slow touch of the tower or an arm pushes the vehicle back off.
+  _softContact(v, hit) {
+    const lim = this.rules.softContact;
+    if (!lim || (hit.kind !== 'tower' && hit.kind !== 'arm')) return false;
+    const speed = Math.hypot(v.vel.x, v.vel.y, v.vel.z);
+    if (speed > lim) return false;
+    const n = { x: hit.nx, y: hit.ny, z: hit.nz };
+    v.pos.x += n.x * 0.12; v.pos.y += n.y * 0.12; v.pos.z += n.z * 0.12;
+    const vn = v.vel.x * n.x + v.vel.y * n.y + v.vel.z * n.z;
+    if (vn < 0.6) {
+      const dv = 0.6 - vn;
+      v.vel.x += n.x * dv; v.vel.y += n.y * dv; v.vel.z += n.z * dv;
+    }
+    if (!this._bumpT || this.missionTime - this._bumpT > 3) {
+      this._bumpT = this.missionTime;
+      this.emit('bump', { kind: hit.kind });
+    }
+    return true;
+  }
+
+  // Easier levels: sideways speed limit that shrinks toward the gap (see DIFFICULTY.speedCap).
+  _speedCap(v, rules) {
+    const c = rules.speedCap;
+    if (!c) return {};
+    const pp = pinPoint(v);
+    const h = pp.y - this.tower.top;
+    const d = Math.hypot(pp.x - TOWER.catchX, pp.z);
+    if (d > 900 || h > 2500) return {};
+    return { hCap: c.base + c.slope * d, hCapK: c.k };
   }
 
   // 0 far from the tower, 1 in the final approach (used for drift damping on easier levels).

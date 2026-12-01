@@ -99,6 +99,9 @@ export class Hud {
     } else if (ev.type === 'difficulty') {
       const d = DIFFICULTY[ev.key];
       this.toast(`Difficulty: ${d.label}`, d.text);
+    } else if (ev.type === 'bump') {
+      this.toast(ev.kind === 'tower' ? 'Bumped the tower' : 'Bumped an arm',
+        ev.kind === 'tower' ? 'Back away from it and go round to the sea side: the arms point out to sea.' : 'Slide back over the gap (A/D) before you come down to arm height.');
     } else if (ev.type === 'fuel-out') {
       this.toast('Out of propellant', 'The engines have shut down.');
     }

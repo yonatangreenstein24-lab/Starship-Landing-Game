@@ -127,12 +127,17 @@ export const ASSIST_INFO = {
 // startVelX: scales the starting speed toward the tower so that, untouched, the vehicle
 //   arrives and hovers a few tens of metres short of the arms; you fly the last part.
 // slowFrom: height of the pins above the arms (m) where slow motion begins.
+// softContact: on easier levels, touching the tower or an arm slower than this (m/s) pushes
+//   the vehicle back off instead of destroying it. Faster hits still crash.
+// speedCap: near the tower, sideways speed above (base + slope * distance to the gap) is
+//   braked away at rate k (1/s): you can't arrive too fast to stop, but nothing steers you.
 export const DIFFICULTY = {
   beginner: {
     key: 'beginner', label: 'Beginner',
     text: 'Starts on course for the tower, drift stops on its own near the arms, a huge catch window, lots of propellant and slow motion.',
     catchXTol: 9.0, catchZTol: 3.2, maxDescent: 10.0, maxHoriz: 8.0, maxTilt: 15 * DEG,
     fuelScale: 2.5, windScale: 0, slowMo: 0.6, slowFrom: 600, lateralDamp: 0.5, startOffset: 0,
+    speedCap: { base: 3, slope: 0.1, k: 2.0 }, softContact: 9,
     startVelX: { booster: 1.08, ship: 1.16 },
   },
   easy: {
@@ -140,12 +145,14 @@ export const DIFFICULTY = {
     text: 'Wide catch window, drift fades near the tower, 60% more propellant, no wind, and slow motion near the tower.',
     catchXTol: 6.0, catchZTol: 2.2, maxDescent: 7.0, maxHoriz: 5.0, maxTilt: 10 * DEG,
     fuelScale: 1.6, windScale: 0, slowMo: 0.6, slowFrom: 550, lateralDamp: 0.35, startOffset: 0.5,
+    speedCap: { base: 4, slope: 0.14, k: 1.2 }, softContact: 5,
   },
   relaxed: {
     key: 'relaxed', label: 'Relaxed',
     text: 'A somewhat wider catch window, 30% more propellant, lighter wind, and a little slow motion near the tower.',
     catchXTol: 5.0, catchZTol: 1.9, maxDescent: 6.0, maxHoriz: 4.0, maxTilt: 8 * DEG,
     fuelScale: 1.3, windScale: 0.5, slowMo: 0.8, slowFrom: 450, lateralDamp: 0.12, startOffset: 0.8,
+    speedCap: { base: 5, slope: 0.2, k: 0.6 }, softContact: 2.5,
   },
   normal: {
     key: 'normal', label: 'Normal',

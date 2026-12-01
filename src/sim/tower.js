@@ -166,7 +166,13 @@ export function checkCollisions(v, tower) {
       const dx = Math.max(Math.abs(p.x - TOWER.columnX) - TOWER.columnHalf, 0);
       const dz = Math.max(Math.abs(p.z) - TOWER.columnHalf, 0);
       if (Math.hypot(dx, dz) < R * 0.92) {
-        return { reason: 'Struck the tower', detail: `The hull hit the tower at ${speed.toFixed(0)} m/s. Stay over the yellow catch rails: the alignment display shows the tower at the top.` };
+        // escape direction: from the nearest point of the column toward the hull
+        const cx = Math.max(TOWER.columnX - TOWER.columnHalf, Math.min(TOWER.columnX + TOWER.columnHalf, p.x));
+        const cz = Math.max(-TOWER.columnHalf, Math.min(TOWER.columnHalf, p.z));
+        let nx = p.x - cx, nz = p.z - cz;
+        const nl = Math.hypot(nx, nz) || 1;
+        if (Math.hypot(nx, nz) < 1e-6) { nx = 1; nz = 0; }
+        return { kind: 'tower', nx: nx / nl, ny: 0, nz: nz / nl, reason: 'Struck the tower', detail: `The hull hit the tower at ${speed.toFixed(0)} m/s. Stay over the yellow catch rails: the alignment display shows the tower at the top.` };
       }
     }
     // Arms (skip once caught: the pins rest on the arms)
@@ -178,7 +184,14 @@ export function checkCollisions(v, tower) {
           const dh = distToSegment2D(p.x, p.z, seg.p0, seg.p1) - TOWER.armHalfWidth;
           if (Math.hypot(Math.max(0, dh), dy) < R * 0.85) {
             const which = seg.s > 0 ? 'left' : 'right';
-            return { reason: `Hit the ${which} chopstick arm`, detail: `The hull came down on top of the ${which} arm instead of between them. Centre over the gap before descending to arm height.` };
+            // escape direction: horizontally away from the arm's centreline (up if right on top)
+            const vx = seg.p1.x - seg.p0.x, vz = seg.p1.z - seg.p0.z;
+            const tt = clamp(((p.x - seg.p0.x) * vx + (p.z - seg.p0.z) * vz) / (vx * vx + vz * vz), 0, 1);
+            let nx = p.x - (seg.p0.x + vx * tt), nz = p.z - (seg.p0.z + vz * tt);
+            const nl = Math.hypot(nx, nz);
+            const ny = nl < 0.5 ? 1 : 0;
+            if (nl > 1e-6) { nx /= nl; nz /= nl; } else { nx = 0; nz = 0; }
+            return { kind: 'arm', nx, ny, nz, reason: `Hit the ${which} chopstick arm`, detail: `The hull came down on top of the ${which} arm instead of between them. Centre over the gap before descending to arm height.` };
           }
         }
       }

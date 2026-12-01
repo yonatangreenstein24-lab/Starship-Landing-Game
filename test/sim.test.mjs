@@ -275,3 +275,22 @@ test('Beginner, untouched, arrives near the tower and waits: you still have to l
     assert.ok(pp.x > 15 && pp.x < 80, `${stage} waits ${pp.x.toFixed(0)} m out, short of the catch window`);
   }
 });
+
+test('easier levels survive a slow bump into the tower; Normal does not', () => {
+  for (const [d, survives] of [['beginner', true], ['normal', false]]) {
+    const g = atStage('booster', DEFAULT, d);
+    const v = g.vehicle;
+    // hovering just in front of the tower face, drifting into it at 1.5 m/s
+    v.pos = { x: TOWER.faceX + v.spec.radius * 0.95 + 0.4, y: 60, z: 0 };
+    v.vel = { x: -1.5, y: 0, z: 0 };
+    v.throttle = 0.42;
+    for (let i = 0; i < 60 * 3 && g.phase === 'flight'; i++) g.step(1 / 60, {});
+    if (survives) {
+      assert.equal(g.phase, 'flight', `${d}: ${JSON.stringify(g.outcome)}`);
+      assert.ok(g.events.some((e) => e.type === 'bump'), 'a bump is reported');
+    } else {
+      assert.equal(g.phase, 'crashed');
+      assert.match(g.outcome.reason, /tower/);
+    }
+  }
+});
