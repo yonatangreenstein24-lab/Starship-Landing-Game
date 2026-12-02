@@ -3,7 +3,7 @@
 // Crashes go to 'crashed' with a plain-English outcome; retry() restarts the
 // current vehicle just before its reentry and keeps the booster checkpoint.
 
-import { SIM_DT, VEHICLES, DEFAULT_ASSISTS, TOWER, timeWarpFor, DEG } from './constants.js';
+import { SIM_DT, VEHICLES, DEFAULT_ASSISTS, DEFAULT_DIFFICULTY, DIFFICULTY, catchRules, TOWER, timeWarpFor, DEG } from './constants.js';
 import { createVehicle, stepVehicle, pinHeight, pinPoint, bodyAxis, tiltFromVertical } from './vehicle.js';
 import { createTower, stepTower, evaluateCatch, checkCollisions } from './tower.js';
 import { INTRO_DURATION, introPose } from './intro.js';
@@ -14,6 +14,7 @@ const INTERLUDE_DURATION = 4.5;
 export class Game {
   constructor() {
     this.assists = { ...DEFAULT_ASSISTS };
+    this.difficulty = DEFAULT_DIFFICULTY;
     this.paused = false;
     this.restartMission();
   }
@@ -54,6 +55,10 @@ export class Game {
     this.phase = 'briefing';
     this.phaseT = 0;
     this.vehicle = createVehicle(stage);
+    // Easier levels start closer to the tower's line (sideways offset only).
+    this.vehicle.pos.z *= this.rules.startOffset;
+    this.vehicle.vel.z *= this.rules.startOffset;
+    if (this.rules.startVelX) this.vehicle.vel.x *= this.rules.startVelX[stage] || 1;
     this.tower = createTower(VEHICLES[stage].armTop);
     this.missionTime = VEHICLES[stage].start.missionTime;
     this.outcome = null;
@@ -88,6 +93,15 @@ export class Game {
     } else if (this.phase === 'interlude') {
       this._enterBriefing('ship');
     }
+  }
+
+  /** Catch tolerances and conditions for the current difficulty. */
+  get rules() { return catchRules(this.difficulty); }
+
+  setDifficulty(key) {
+    if (!(key in DIFFICULTY) || key === this.difficulty) return;
+    this.difficulty = key;
+    this.emit('difficulty', { key });
   }
 
   toggleAssist(name) {
@@ -139,7 +153,7 @@ export class Game {
   _stepPhysics(dt, input, frozenVehicle) {
     const v = this.vehicle;
     if (!v) return;
-    this.timeWarp = this.phase === 'flight' ? timeWarpFor(v.pos.y) : 1;
+    this.timeWarp = this.phase === 'flight' ? timeWarpFor(v.pos.y) * this._slowMo(v) : 1;
     this._acc += dt * this.timeWarp;
     const zero = { pitch: 0, roll: 0, thrUp: false, thrDown: false };
     while (this._acc >= SIM_DT) {
@@ -155,11 +169,16 @@ export class Game {
       if (!flying && !v.destroyed) { v.throttle = 0; }
       const t = this.missionTime;
       const lowFactor = Math.min(1, Math.max(0.35, v.pos.y / 3000));
+      const rules = this.rules;
+      const wind = rules.windScale;
       const env = {
-        gustX: 0.22 * lowFactor * Math.sin(t * 0.31 + 1.7) + 0.08 * Math.sin(t * 1.13),
-        gustZ: 0.2 * lowFactor * Math.sin(t * 0.23 + 0.4) + 0.07 * Math.sin(t * 0.97 + 2),
-        torqueX: 0.5 * DEG * Math.sin(t * 0.7 + 0.3),
-        torqueZ: 0.5 * DEG * Math.sin(t * 0.53 + 1.1),
+        gustX: wind * (0.22 * lowFactor * Math.sin(t * 0.31 + 1.7) + 0.08 * Math.sin(t * 1.13)),
+        gustZ: wind * (0.2 * lowFactor * Math.sin(t * 0.23 + 0.4) + 0.07 * Math.sin(t * 0.97 + 2)),
+        torqueX: wind * 0.5 * DEG * Math.sin(t * 0.7 + 0.3),
+        torqueZ: wind * 0.5 * DEG * Math.sin(t * 0.53 + 1.1),
+        fuelScale: rules.fuelScale,
+        lateralDamp: rules.lateralDamp * this._nearTower(v),
+        ...this._speedCap(v, rules),
       };
       stepVehicle(v, flying ? input : zero, this.assists, env, SIM_DT);
       if (flying) this.flightT += SIM_DT;
@@ -176,12 +195,13 @@ export class Game {
     const flying = this.phase === 'flight';
     // Catch: pins reach the arm tops.
     if (flying && this._prevPin > top && pin <= top) {
-      const res = evaluateCatch(v, this.tower);
+      const res = evaluateCatch(v, this.tower, this.rules);
       if (res && res.ok) { this._caught(v); this._prevPin = pin; return; }
       if (res && !res.ok) { this._crash(res, true); this._prevPin = pin; return; }
     }
     this._prevPin = pin;
-    const hit = checkCollisions(v, this.tower);
+    let hit = checkCollisions(v, this.tower);
+    if (hit && flying && this._softContact(v, hit)) hit = null;
     if (hit) {
       v.destroyed = true;
       v.lit = false;
@@ -192,6 +212,57 @@ export class Game {
     if (flying && pin < top - TOWER.missBelow) {
       this._crash(this._missReason(v), false);
     }
+  }
+
+  // Easier difficulties slow the clock during the final approach, for more time to react.
+  _slowMo(v) {
+    const r = this.rules;
+    if (r.slowMo >= 1) return 1;
+    const pp = pinPoint(v);
+    const h = pp.y - this.tower.top;
+    const near = Math.min(1, Math.max(0, (r.slowFrom - h) / 200)) * (Math.hypot(pp.x - TOWER.catchX, pp.z) < r.slowFrom + 100 ? 1 : 0);
+    return 1 + (r.slowMo - 1) * near;
+  }
+
+  // Easier levels: a slow touch of the tower or an arm pushes the vehicle back off.
+  _softContact(v, hit) {
+    const lim = this.rules.softContact;
+    if (!lim || (hit.kind !== 'tower' && hit.kind !== 'arm')) return false;
+    const speed = Math.hypot(v.vel.x, v.vel.y, v.vel.z);
+    if (speed > lim) return false;
+    const n = { x: hit.nx, y: hit.ny, z: hit.nz };
+    v.pos.x += n.x * 0.12; v.pos.y += n.y * 0.12; v.pos.z += n.z * 0.12;
+    const vn = v.vel.x * n.x + v.vel.y * n.y + v.vel.z * n.z;
+    if (vn < 0.6) {
+      const dv = 0.6 - vn;
+      v.vel.x += n.x * dv; v.vel.y += n.y * dv; v.vel.z += n.z * dv;
+    }
+    if (!this._bumpT || this.missionTime - this._bumpT > 3) {
+      this._bumpT = this.missionTime;
+      this.emit('bump', { kind: hit.kind });
+    }
+    return true;
+  }
+
+  // Easier levels: sideways speed limit that shrinks toward the gap (see DIFFICULTY.speedCap).
+  _speedCap(v, rules) {
+    const c = rules.speedCap;
+    if (!c) return {};
+    const pp = pinPoint(v);
+    const h = pp.y - this.tower.top;
+    const d = Math.hypot(pp.x - TOWER.catchX, pp.z);
+    if (d > 900 || h > 2500) return {};
+    return { hCap: c.base + c.slope * d, hCapK: c.k };
+  }
+
+  // 0 far from the tower, 1 in the final approach (used for drift damping on easier levels).
+  _nearTower(v) {
+    const pp = pinPoint(v);
+    const h = pp.y - this.tower.top;
+    const horiz = Math.hypot(pp.x - TOWER.catchX, pp.z);
+    const a = Math.min(1, Math.max(0, (320 - h) / 150));
+    const b = Math.min(1, Math.max(0, (170 - horiz) / 80));
+    return a * b;
   }
 
   _missReason(v) {
@@ -224,6 +295,7 @@ export class Game {
       fuel: v.fuel,
       flightTime: this.flightT,
       assists: { ...this.assists },
+      difficulty: this.difficulty,
       missionTime: this.missionTime,
     };
     v.vel = { x: 0, y: 0, z: 0 };
@@ -292,6 +364,7 @@ export class Game {
       missionTime: this.missionTime,
       checkpoint: this.checkpoint,
       assists: this.assists,
+      difficulty: this.difficulty,
       tower: this.tower,
       vehicle: v && {
         kind: v.kind, pos: v.pos, vel: v.vel, theta: v.theta, phi: v.phi,

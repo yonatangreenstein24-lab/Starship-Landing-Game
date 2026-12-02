@@ -29,6 +29,7 @@ const result = await build({
   target: ['es2020', 'safari15'],
   write: false,
   legalComments: 'none',
+  loader: { '.jpg': 'dataurl' },
   define: { __BUILD__: JSON.stringify(buildId) },
 });
 const js = result.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');

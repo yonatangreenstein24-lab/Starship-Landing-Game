@@ -36,6 +36,16 @@ Open the same Artifact on a phone (for example in the Claude iPhone app) and it 
 
 Manual Starship flip (Flip assist off): at about 1 km **raise throttle above 25% and hold S**. S with the engines off only brakes the glide. Stay a little short of the tower before the flip – it carries you forward.
 
+### Difficulty
+
+Pick **Beginner**, **Easy**, **Relaxed** or **Normal** on the briefing card (or in the pause menu). New players start on Beginner, and the choice is remembered. Easier levels never fly for you: left alone, the vehicle crashes (assists off) or hovers short of the tower (default assists) until you line it up.
+
+- **Beginner:** each vehicle starts on course for the tower and arrives a few tens of metres short of the arms. Near the arms, sideways drift stops by itself a moment after you let go of a key. The catch window is huge (±9 m along the rails, ±3.2 m sideways, up to 10 m/s and 15°), with 2.5× propellant, no wind and slow motion (×0.6).
+- **Easy / Relaxed:** wider catch windows, some drift damping near the arms, a closer start, more propellant, calmer wind and some slow motion.
+- **Normal:** the original challenge. The catch rule below is for Normal.
+
+The catch rails, the 3D catch guide and the HUD box all resize to the active level. Settings live in `DIFFICULTY` in `src/sim/constants.js`.
+
 ### Catch rule
 
 The pins must reach the arm tops while the vehicle is upright (< 6°), within 1.6 m of centre between the arms, within 4 m of the middle of the yellow catch rails, descending slower than 4.5 m/s and moving sideways slower than 3 m/s. The yellow rails drawn on the arms and the dashed box in the alignment display are generated from the same constants (`TOWER` in `src/sim/constants.js`) that the catch check uses.
@@ -48,6 +58,7 @@ npm run build      # -> dist/starship-landing.html and dist/play-local.html
 npm test           # headless simulation tests (both catches, crashes, checkpoint, retry)
 npm run test:e2e   # browser test of the built page with real keyboard input
 npm run test:mobile # same page on an emulated iPhone with the touch controls
+npm run views      # screenshots of the key moments in both cameras -> shots/
 ```
 
 ### Layout

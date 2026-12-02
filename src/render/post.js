@@ -24,7 +24,7 @@ const WebcastShader = {
   uniforms: {
     tDiffuse: { value: null },
     uTime: { value: 0 },
-    uVignette: { value: 0.32 },
+    uVignette: { value: 0.26 },
     uGrain: { value: 0.035 },
     uFringe: { value: 0.0007 },
     uAspect: { value: 1.6 },

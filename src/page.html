@@ -98,6 +98,7 @@ body { background: var(--sky); color: var(--ink); font-family: var(--f-body); ov
 
 /* overlays */
 .ov { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px max(16px, env(safe-area-inset-left, 0px)) 24px max(16px, env(safe-area-inset-right, 0px)); pointer-events: none; }
+#ov-interlude { place-items: end center; padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px)); } /* keep the orbit shot visible */
 .ov .card { pointer-events: auto; width: min(620px, 100%); background: rgba(8, 12, 16, 0.86); border: 1px solid var(--line); border-radius: 6px; padding: 26px 28px 22px; display: grid; gap: 14px; box-shadow: 0 20px 60px rgba(0,0,0,0.45); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); max-height: calc(100vh - 48px); overflow: auto; }
 .card h1, .card h2 { font-family: var(--f-display); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; margin: 0; text-wrap: balance; }
 .card h1 { font-size: 34px; line-height: 1.05; }
@@ -115,6 +116,13 @@ body { background: var(--sky); color: var(--ink); font-family: var(--f-body); ov
 .keys { display: grid; grid-template-columns: auto 1fr; gap: 5px 12px; font-size: 14px; align-items: center; }
 .keys kbd { font-family: var(--f-display); font-size: 13px; letter-spacing: 0.06em; background: rgba(255,255,255,0.08); border: 1px solid var(--line); border-radius: 3px; padding: 2px 7px; white-space: nowrap; justify-self: start; }
 .assist-list { display: grid; gap: 6px; }
+.diff-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.diff-item { display: grid; gap: 3px; align-content: start; text-align: left; background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; color: var(--dim); cursor: pointer; font-family: var(--f-body); }
+.diff-item .nm { font-family: var(--f-display); font-size: 15px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink); }
+.diff-item .ex { font-size: 12px; line-height: 1.35; }
+.diff-item.on { border-color: var(--rail); background: rgba(242, 194, 48, 0.1); }
+.diff-item.on .nm { color: var(--rail); }
+@media (max-width: 760px) { .diff-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .assist-item { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; align-items: start; text-align: left; background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; color: var(--ink); cursor: pointer; font-family: var(--f-body); }
 .assist-item .nm { font-family: var(--f-display); font-size: 15px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
 .assist-item .ex { grid-column: 2; font-size: 13px; color: var(--dim); line-height: 1.4; }
@@ -270,6 +278,8 @@ body.touch #intro-caption { font-size: 22px; }
     <div class="eyebrow" id="brief-eyebrow">Vehicle 1 of 2</div>
     <h1 id="brief-title">Catch Super Heavy</h1>
     <p id="brief-text"></p>
+    <div class="label">Difficulty · catch limits below change with it</div>
+    <div class="diff-list" id="brief-diff"></div>
     <div class="limits" id="brief-limits"></div>
     <div class="keys" id="brief-keys"></div>
     <div class="label">Flight assists · press 1–4 any time</div>
@@ -322,6 +332,8 @@ body.touch #intro-caption { font-size: 22px; }
     <div class="eyebrow">Paused</div>
     <h2>Flight on hold</h2>
     <div class="keys" id="pause-keys"></div>
+    <div class="label">Difficulty</div>
+    <div class="diff-list" id="pause-diff"></div>
     <div class="label">Flight assists</div>
     <div class="assist-list" id="pause-assists"></div>
     <div class="row"><button class="btn" id="btn-resume" type="button">Resume<kbd>P</kbd></button><button class="btn ghost" id="btn-restart-pause" type="button">Restart mission</button></div>

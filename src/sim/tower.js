@@ -124,7 +124,7 @@ const fmt = (n, d = 1) => Math.abs(n).toFixed(d);
  * Returns null when the vehicle is not over the arms (it keeps flying),
  * otherwise { ok, reason, detail }.
  */
-export function evaluateCatch(v, tower) {
+export function evaluateCatch(v, tower, rules = TOWER) {
   if (!overArms(v)) return null;
   const pp = pinPoint(v);
   const dx = pp.x - TOWER.catchX;
@@ -132,25 +132,25 @@ export function evaluateCatch(v, tower) {
   const tilt = tiltFromVertical(v);
   const descent = -v.vel.y;
   const horiz = Math.hypot(v.vel.x, v.vel.z);
-  if (tilt > TOWER.maxTilt) {
-    return { ok: false, reason: `Tilted ${fmt(tilt / DEG, 0)}° at the arms`, detail: `The vehicle must be within ${TOWER.maxTilt / DEG}° of upright so both catch pins land level. Let go of W/A/S/D a few seconds earlier so it can straighten up.` };
+  if (tilt > rules.maxTilt) {
+    return { ok: false, reason: `Tilted ${fmt(tilt / DEG, 0)}° at the arms`, detail: `The vehicle must be within ${fmt(rules.maxTilt / DEG, 0)}° of upright so both catch pins land level. Let go of W/A/S/D a few seconds earlier so it can straighten up.` };
   }
-  if (Math.abs(dz) > TOWER.catchZTol) {
+  if (Math.abs(dz) > rules.catchZTol) {
     const side = dz > 0 ? 'left' : 'right';
     const key = dz > 0 ? 'D' : 'A';
-    return { ok: false, reason: `${fmt(dz)} m ${side} of centre`, detail: `One catch pin missed its arm. Stay within ${TOWER.catchZTol} m of centre; tap ${key} earlier to drift back into the middle of the gap.` };
+    return { ok: false, reason: `${fmt(dz)} m ${side} of centre`, detail: `One catch pin missed its arm. Stay within ${rules.catchZTol} m of centre; tap ${key} earlier to drift back into the middle of the gap.` };
   }
-  if (dx < -TOWER.catchXTol) {
+  if (dx < -rules.catchXTol) {
     return { ok: false, reason: `${fmt(dx)} m too close to the tower`, detail: `The pins came down behind the yellow catch rails. Use S to ease back out toward the rails.` };
   }
-  if (dx > TOWER.catchXTol) {
+  if (dx > rules.catchXTol) {
     return { ok: false, reason: `${fmt(dx)} m too far out along the arms`, detail: `The pins came down in front of the yellow catch rails. Use W to move in toward the tower before the final drop.` };
   }
-  if (descent > TOWER.maxDescent) {
-    return { ok: false, reason: `Came down at ${fmt(descent)} m/s`, detail: `The arms can absorb at most ${TOWER.maxDescent} m/s. Add throttle (Up Arrow) sooner so you arrive slowly.` };
+  if (descent > rules.maxDescent) {
+    return { ok: false, reason: `Came down at ${fmt(descent)} m/s`, detail: `The arms can absorb at most ${rules.maxDescent} m/s. Add throttle (Up Arrow) sooner so you arrive slowly.` };
   }
-  if (horiz > TOWER.maxHoriz) {
-    return { ok: false, reason: `Sliding sideways at ${fmt(horiz)} m/s`, detail: `The arms need horizontal motion under ${TOWER.maxHoriz} m/s. Cancel drift earlier: tilt against it and wait for it to bleed off.` };
+  if (horiz > rules.maxHoriz) {
+    return { ok: false, reason: `Sliding sideways at ${fmt(horiz)} m/s`, detail: `The arms need horizontal motion under ${rules.maxHoriz} m/s. Cancel drift earlier: tilt against it and wait for it to bleed off.` };
   }
   return { ok: true };
 }
@@ -166,7 +166,13 @@ export function checkCollisions(v, tower) {
       const dx = Math.max(Math.abs(p.x - TOWER.columnX) - TOWER.columnHalf, 0);
       const dz = Math.max(Math.abs(p.z) - TOWER.columnHalf, 0);
       if (Math.hypot(dx, dz) < R * 0.92) {
-        return { reason: 'Struck the tower', detail: `The hull hit the tower at ${speed.toFixed(0)} m/s. Stay over the yellow catch rails: the alignment display shows the tower at the top.` };
+        // escape direction: from the nearest point of the column toward the hull
+        const cx = Math.max(TOWER.columnX - TOWER.columnHalf, Math.min(TOWER.columnX + TOWER.columnHalf, p.x));
+        const cz = Math.max(-TOWER.columnHalf, Math.min(TOWER.columnHalf, p.z));
+        let nx = p.x - cx, nz = p.z - cz;
+        const nl = Math.hypot(nx, nz) || 1;
+        if (Math.hypot(nx, nz) < 1e-6) { nx = 1; nz = 0; }
+        return { kind: 'tower', nx: nx / nl, ny: 0, nz: nz / nl, reason: 'Struck the tower', detail: `The hull hit the tower at ${speed.toFixed(0)} m/s. Stay over the yellow catch rails: the alignment display shows the tower at the top.` };
       }
     }
     // Arms (skip once caught: the pins rest on the arms)
@@ -178,7 +184,14 @@ export function checkCollisions(v, tower) {
           const dh = distToSegment2D(p.x, p.z, seg.p0, seg.p1) - TOWER.armHalfWidth;
           if (Math.hypot(Math.max(0, dh), dy) < R * 0.85) {
             const which = seg.s > 0 ? 'left' : 'right';
-            return { reason: `Hit the ${which} chopstick arm`, detail: `The hull came down on top of the ${which} arm instead of between them. Centre over the gap before descending to arm height.` };
+            // escape direction: horizontally away from the arm's centreline (up if right on top)
+            const vx = seg.p1.x - seg.p0.x, vz = seg.p1.z - seg.p0.z;
+            const tt = clamp(((p.x - seg.p0.x) * vx + (p.z - seg.p0.z) * vz) / (vx * vx + vz * vz), 0, 1);
+            let nx = p.x - (seg.p0.x + vx * tt), nz = p.z - (seg.p0.z + vz * tt);
+            const nl = Math.hypot(nx, nz);
+            const ny = nl < 0.5 ? 1 : 0;
+            if (nl > 1e-6) { nx /= nl; nz /= nl; } else { nx = 0; nz = 0; }
+            return { kind: 'arm', nx, ny, nz, reason: `Hit the ${which} chopstick arm`, detail: `The hull came down on top of the ${which} arm instead of between them. Centre over the gap before descending to arm height.` };
           }
         }
       }

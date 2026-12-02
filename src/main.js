@@ -30,7 +30,14 @@ try {
   console.error(err);
 }
 
+// Difficulty is remembered between visits (per browser); the game works the same without storage.
+// New players (and everyone once, after Beginner was added) start on Beginner.
+const DIFF_KEY = 'starship-landing-difficulty-v2';
+game.setDifficulty('beginner');
+try { const saved = localStorage.getItem(DIFF_KEY); if (saved) game.setDifficulty(saved); } catch { /* storage unavailable */ }
+
 const actions = {
+  setDifficulty: (key) => { game.setDifficulty(key); try { localStorage.setItem(DIFF_KEY, game.difficulty); } catch { /* ignore */ } },
   skip: () => game.skipIntro(),
   start: () => { game.paused = false; game.startFlight(); },
   retry: () => { game.paused = false; game.retry(); },
@@ -159,6 +166,8 @@ window.__starship = {
   game, view, input, audio, GameAudio, touch, touchMode, build: BUILD,
   controlState,
   get renderError() { return renderError ? String(renderError) : null; },
+  get renderer() { return renderer; },
+  renderStats: () => (renderer ? renderer.stats() : null),
   setManual(on) { manual = !!on; },
   setRenderPaused(on) { renderPaused = !!on; },
   advance(seconds, step = 1 / 60) {

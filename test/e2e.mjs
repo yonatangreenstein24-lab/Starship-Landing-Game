@@ -34,11 +34,15 @@ async function freshPage() {
   const page = await browser.newPage({ viewport: { width: 1280, height: 760 } });
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto(PAGE);
-  await page.waitForFunction(() => window.__starship);
+  // software WebGL compiles shaders and paints the land maps slowly; allow for it
+  await page.goto(PAGE, { timeout: 120000 });
+  await page.waitForFunction(() => window.__starship, null, { timeout: 120000 });
   await page.mouse.click(640, 300);
   await page.addScriptTag({ content: pilotJs });
   await page.evaluate(() => window.__starship.setRenderPaused(true));
+  page.startDifficulty = await page.evaluate(() => window.__starship.game.difficulty);
+  // These checks cover the original rules; the easier levels have their own tests.
+  await page.evaluate(() => window.__starship.game.setDifficulty('normal'));
   return page;
 }
 const S = (page) => page.evaluate(() => window.__starship.snapshot());
@@ -80,6 +84,18 @@ async function flyWithKeys(page, { decide = 1 / 30, maxSeconds = 300, aimOffset,
 
 let page = await freshPage();
 
+await check('new players start on Beginner; the difficulty picker switches levels', async () => {
+  const p3 = await freshPage();
+  assert.equal(p3.startDifficulty, 'beginner');
+  await p3.keyboard.press('Space');
+  await nextFrames(p3);
+  await p3.click('#brief-diff [data-diff="easy"]');
+  await nextFrames(p3);
+  assert.equal(await p3.evaluate(() => window.__starship.game.difficulty), 'easy');
+  assert.match(await p3.textContent('#brief-limits'), /±6 m/);
+  await p3.close();
+});
+
 await check('intro plays with a visible Skip button right away', async () => {
   assert.equal((await S(page)).phase, 'intro');
   await nextFrames(page);
@@ -89,6 +105,7 @@ await check('intro plays with a visible Skip button right away', async () => {
   await nextFrames(page);
   assert.equal(await page.evaluate(() => window.__starship.renderError), null);
   await shot(page, '01-intro-pad');
+  await page.evaluate(() => window.__starship.setRenderPaused(true));
 });
 
 let skippedSnap;
@@ -169,9 +186,14 @@ await check('sound: unlocks on a key press, follows throttle, M mutes, mix rende
   assert.equal(await page.evaluate(() => window.__starship.audio.status), 'on', 'audio running after first key press');
   await page.keyboard.down('ArrowUp');
   await page.evaluate(() => window.__starship.advance(1.0, 1 / 120));
-  await page.keyboard.up('ArrowUp');
+  // render a few frames so the follow camera is back on the booster (volume falls off
+  // with camera distance), and read the level with the engines still lit
+  await page.evaluate(() => window.__starship.setRenderPaused(false));
+  await nextFrames(page);
   await nextFrames(page);
   const loud = await page.evaluate(() => window.__starship.audio.dbg.engine);
+  await page.evaluate(() => window.__starship.setRenderPaused(true));
+  await page.keyboard.up('ArrowUp');
   assert.ok(loud > 0.03, 'engine audible when lit: ' + loud);
   await page.keyboard.press('KeyM');
   await nextFrames(page);
