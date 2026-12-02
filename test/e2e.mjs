@@ -186,9 +186,10 @@ await check('sound: unlocks on a key press, follows throttle, M mutes, mix rende
   assert.equal(await page.evaluate(() => window.__starship.audio.status), 'on', 'audio running after first key press');
   await page.keyboard.down('ArrowUp');
   await page.evaluate(() => window.__starship.advance(1.0, 1 / 120));
-  await page.keyboard.up('ArrowUp');
   await nextFrames(page);
+  // read the level with the engines still lit (after release it fades in real time)
   const loud = await page.evaluate(() => window.__starship.audio.dbg.engine);
+  await page.keyboard.up('ArrowUp');
   assert.ok(loud > 0.03, 'engine audible when lit: ' + loud);
   await page.keyboard.press('KeyM');
   await nextFrames(page);
