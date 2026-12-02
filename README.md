@@ -16,6 +16,10 @@ A browser 3D game: fly Super Heavy and then Starship V3 back to the launch tower
 
 A crash shows the main reason in plain English. **Retry** restarts the vehicle you lost just before its reentry (the booster catch is kept); **Restart mission** starts over from the launch.
 
+## On a phone or tablet
+
+Open the same Artifact on a phone (for example in the Claude iPhone app) and it switches to a touch version automatically: a stick bottom-left to tilt (push up = toward the tower), a throttle slider bottom-right (drag to set, it stays where you leave it), and Cam and pause (II) buttons top-right. Flight assists are in the pause menu. Landscape gives the widest view; portrait works too. Manual Starship flip on touch: slide throttle above 25% and pull the stick down.
+
 ## Controls
 
 | Key | Action |
@@ -43,6 +47,7 @@ npm install
 npm run build      # -> dist/starship-landing.html and dist/play-local.html
 npm test           # headless simulation tests (both catches, crashes, checkpoint, retry)
 npm run test:e2e   # browser test of the built page with real keyboard input
+npm run test:mobile # same page on an emulated iPhone with the touch controls
 ```
 
 ### Layout
@@ -51,6 +56,7 @@ npm run test:e2e   # browser test of the built page with real keyboard input
 - `src/render/` – Three.js scene. `renderer.js` is the entry point.
 - `src/ui/hud.js` – HUD, alignment display and overlays.
 - `src/audio.js` – generated sound (engines, wind, reentry roar, arms, catch, crashes, warning beeps); starts on the first key press or click.
+- `src/touch.js` – on-screen stick, throttle slider and buttons for touch screens.
 - `src/input.js` – keyboard handling (held keys cleared when focus is lost).
 - `src/main.js` – wiring and frame loop.
 - `test/pilot.mjs` – keyboard autopilot that presses only the player's keys; used by both test suites.

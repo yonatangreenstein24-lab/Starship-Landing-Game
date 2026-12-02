@@ -16,7 +16,8 @@ const tmpV = new THREE.Vector3();
 const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 export class GameRenderer {
-  constructor(canvas) {
+  constructor(canvas, { mobile = false } = {}) {
+    this.mobile = mobile;
     const r = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     r.toneMapping = THREE.ACESFilmicToneMapping;
@@ -27,7 +28,7 @@ export class GameRenderer {
     this.renderer = r;
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(45, 1, 1, 420000);
-    this.env = buildEnvironment(this.scene, r);
+    this.env = buildEnvironment(this.scene, r, { mobile });
     this.site = buildSite(this.scene);
     this.booster = buildBooster();
     this.ship = buildShip();
@@ -44,13 +45,13 @@ export class GameRenderer {
     this.shake = 0;
     this.prevTowerStatus = null;
     this.catchFxT = 99;
-    this.pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    this.pixelRatio = Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2);
     this.maxPixelRatio = this.pixelRatio;
     this.frameTimes = [];
     this._buildPlasma();
     this._buildGuide();
     this._buildFlare();
-    this.post = createPost(r, this.scene, this.camera);
+    this.post = createPost(r, this.scene, this.camera, { mobile });
     this.resize();
     window.addEventListener('resize', () => this.resize());
   }

@@ -6,7 +6,7 @@ import { groundTexture, waterNormalTexture, macroTexture, cloudTexture } from '.
 
 export const COAST_X = 650;
 
-export function buildEnvironment(scene, renderer) {
+export function buildEnvironment(scene, renderer, { mobile = false } = {}) {
   // Morning launch: the sun sits low over the Gulf (east = +x), behind the follow camera.
   const sunDir = new THREE.Vector3(0.62, 0.34, 0.5).normalize();
 
@@ -41,7 +41,7 @@ export function buildEnvironment(scene, renderer) {
   const sun = new THREE.DirectionalLight(0xfff1dc, 3.2);
   sun.position.copy(sunDir).multiplyScalar(600);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(mobile ? 1024 : 2048, mobile ? 1024 : 2048);
   const sc = sun.shadow.camera;
   sc.left = -130; sc.right = 130; sc.top = 130; sc.bottom = -130; sc.near = 10; sc.far = 1600;
   sun.shadow.bias = -0.0004;
@@ -104,20 +104,30 @@ export function buildEnvironment(scene, renderer) {
 
   // Ocean
   const waterGeo = new THREE.PlaneGeometry(300000, 300000);
-  const water = new Water(waterGeo, {
-    textureWidth: 512,
-    textureHeight: 512,
-    waterNormals: (() => { const t = waterNormalTexture(); t.repeat.set(1, 1); return t; })(),
-    sunDirection: sunDir.clone(),
-    sunColor: 0xfff2dd,
-    waterColor: 0x0d3a4a,
-    distortionScale: 1.1,
-    fog: true,
-    alpha: 1.0,
-  });
+  let water;
+  if (mobile) {
+    // Phones: a shaded sea that reflects the sky map instead of re-rendering the scene.
+    const nrm = waterNormalTexture();
+    nrm.repeat.set(1500, 1500);
+    water = new THREE.Mesh(waterGeo, new THREE.MeshStandardMaterial({
+      color: 0x0f3f50, roughness: 0.18, metalness: 0.1, normalMap: nrm, normalScale: new THREE.Vector2(0.35, 0.35), envMapIntensity: 0.9,
+    }));
+  } else {
+    water = new Water(waterGeo, {
+      textureWidth: 512,
+      textureHeight: 512,
+      waterNormals: (() => { const t = waterNormalTexture(); t.repeat.set(1, 1); return t; })(),
+      sunDirection: sunDir.clone(),
+      sunColor: 0xfff2dd,
+      waterColor: 0x0d3a4a,
+      distortionScale: 1.1,
+      fog: true,
+      alpha: 1.0,
+    });
+    water.material.uniforms.size.value = 0.7;
+  }
   water.rotation.x = -Math.PI / 2;
   water.position.set(COAST_X + 150000, -0.2, 0);
-  water.material.uniforms.size.value = 0.7;
   scene.add(water);
 
   // Scattered cumulus around 1.8-3 km and a few high wisps: altitude and speed cues.
@@ -154,7 +164,8 @@ export function updateEnvironment(env, focus, time, camY) {
   const d = env.sunDir;
   env.sun.position.set(focus.x + d.x * 600, focus.y + d.y * 600, focus.z + d.z * 600);
   env.sun.target.position.set(focus.x, focus.y, focus.z);
-  env.water.material.uniforms.time.value = time * 0.6;
+  if (env.water.material.uniforms && env.water.material.uniforms.time) env.water.material.uniforms.time.value = time * 0.6;
+  else if (env.water.material.normalMap) env.water.material.normalMap.offset.set(time * 0.004, time * 0.002);
   // Thinner, bluer haze at altitude.
   const k = Math.min(1, Math.max(0, camY / 14000));
   env.sky.material.uniforms.rayleigh.value = 1.9 + k * 1.4;

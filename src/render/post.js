@@ -57,12 +57,12 @@ const WebcastShader = {
   `,
 };
 
-export function createPost(renderer, scene, camera) {
+export function createPost(renderer, scene, camera, { mobile = false } = {}) {
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-  const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
+  const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: mobile ? 2 : 4 });
   const composer = new EffectComposer(renderer, rt);
   const renderPass = new RenderPass(scene, camera);
-  const bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.32, 0.55, 0.92);
+  const bloom = new UnrealBloomPass(new THREE.Vector2(size.x / (mobile ? 4 : 2), size.y / (mobile ? 4 : 2)), 0.32, 0.55, 0.92);
   const grade = new ShaderPass(WebcastShader);
   const output = new OutputPass();
   composer.addPass(renderPass);

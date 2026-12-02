@@ -4,6 +4,8 @@
 import { TOWER, VEHICLES, ASSIST_INFO, DEG } from '../sim/constants.js';
 import { pinHeight, pinPoint, tiltFromVertical, bodyAxis } from '../sim/vehicle.js';
 
+import { touchText } from '../touch.js';
+
 const $ = (id) => document.getElementById(id);
 
 export function fmtClock(sec) {
@@ -24,9 +26,18 @@ const KEYS = [
   ['P / Esc', 'Pause'],
 ];
 
+const TOUCH_KEYS = [
+  ['Left stick', 'Push up to tilt toward the tower, down to tilt away, sideways to tilt left/right'],
+  ['Right slider', 'Drag to set throttle; let go and it stays there'],
+  ['Cam', 'Switch follow camera ↔ tower camera'],
+  ['II', 'Pause (flight assists are in the pause menu)'],
+];
+
 export class Hud {
-  constructor(actions) {
+  constructor(actions, { touch = false } = {}) {
     this.actions = actions;
+    this.touch = touch;
+    this.t = touch ? touchText : (x) => x;
     this.toastUntil = 0;
     this.lastPhase = null;
     this.lastStage = null;
@@ -37,15 +48,15 @@ export class Hud {
   }
 
   _buildStatic() {
-    const keyHtml = KEYS.map(([k, t]) => `<kbd>${k}</kbd><span>${t}</span>`).join('');
+    const keyHtml = (this.touch ? TOUCH_KEYS : KEYS).map(([k, t]) => `<kbd>${k}</kbd><span>${t}</span>`).join('');
     $('brief-keys').innerHTML = keyHtml;
     $('pause-keys').innerHTML = keyHtml;
     const side = $('hud-assists');
     side.innerHTML = Object.entries(ASSIST_INFO).map(([name, a]) =>
-      `<button class="as clickable" type="button" data-assist="${name}" title="${a.text}"><kbd>${a.key}</kbd>${a.label}<span class="st"></span></button>`).join('');
+      `<button class="as clickable" type="button" data-assist="${name}" title="${this.t(a.text)}"><kbd>${a.key}</kbd>${a.label}<span class="st"></span></button>`).join('');
     for (const id of ['brief-assists', 'pause-assists']) {
       $(id).innerHTML = Object.entries(ASSIST_INFO).map(([name, a]) =>
-        `<button class="assist-item" type="button" data-assist="${name}"><kbd>${a.key}</kbd><span class="nm">${a.label} assist<span class="st"></span></span><span class="ex">${a.text}</span></button>`).join('');
+        `<button class="assist-item" type="button" data-assist="${name}"><kbd>${a.key}</kbd><span class="nm">${a.label} assist<span class="st"></span></span><span class="ex">${this.t(a.text)}</span></button>`).join('');
     }
     const lim = [
       ['Centre', `±${TOWER.catchZTol} m`],
@@ -81,7 +92,7 @@ export class Hud {
   onEvent(ev, game) {
     if (ev.type === 'assist') {
       const info = ASSIST_INFO[ev.name];
-      this.toast(`${info.label} assist ${ev.on ? 'on' : 'off'}`, info.text);
+      this.toast(`${info.label} assist ${ev.on ? 'on' : 'off'}`, this.t(info.text));
     } else if (ev.type === 'fuel-out') {
       this.toast('Out of propellant', 'The engines have shut down.');
     }
@@ -147,7 +158,7 @@ export class Hud {
       const o = game.outcome;
       $('crash-eyebrow').textContent = `${VEHICLES[o.stage].name} lost`;
       $('crash-reason').textContent = o.reason;
-      $('crash-detail').textContent = o.detail;
+      $('crash-detail').textContent = this.t(o.detail);
       $('crash-credit').hidden = !(o.stage === 'ship' && game.checkpoint.boosterCaught);
     }
     if (ph === 'caught') $('caught-stats').innerHTML = statsHtml(game.checkpoint.booster);
@@ -172,9 +183,9 @@ export class Hud {
     const ship = game.stage === 'ship';
     $('brief-eyebrow').textContent = ship ? 'Vehicle 2 of 2 · booster caught ✓' : 'Vehicle 1 of 2';
     $('brief-title').textContent = ship ? 'Catch Starship V3' : 'Catch Super Heavy';
-    $('brief-text').textContent = ship
+    $('brief-text').textContent = this.t(ship
       ? 'Starship is starting its reentry about 16 km up, belly-first behind its heat shield. Glide with W/A/S/D to line up a little short of the tower (S alone brakes the glide), then flip upright: Flip assist does it for you, or raise throttle above 25% and hold S. Then fly the landing burn into the open arms.'
-      : 'Super Heavy has finished its boostback and is falling back toward the launch site from 11 km. Steer with the grid fins, let the landing burn slow you down, and hover into the gap between the chopsticks. The arms close on their own.';
+      : 'Super Heavy has finished its boostback and is falling back toward the launch site from 11 km. Steer with the grid fins, let the landing burn slow you down, and hover into the gap between the chopsticks. The arms close on their own.');
   }
 
   _telemetry(game, v) {
@@ -241,6 +252,7 @@ export class Hud {
     }
     if (game.phase === 'caught' || game.phase === 'complete') { m = 'Catch!'; c = 'go'; }
     main.textContent = m; main.className = c;
+    s = this.t(s);
     sub.textContent = s; sub.hidden = !s;
     box.hidden = !m && !s;
   }
@@ -291,8 +303,8 @@ export class Hud {
     } else if (inBox) {
       parts.push('Hold here');
     } else {
-      const fb = Math.abs(ex) > TOWER.catchXTol ? (ex > 0 ? `↑ ${Math.round(Math.abs(ex))} m  W` : `↓ ${Math.round(Math.abs(ex))} m  S`) : '';
-      const lr = Math.abs(ez) > TOWER.catchZTol ? (ez > 0 ? `→ ${Math.abs(ez).toFixed(Math.abs(ez) < 10 ? 1 : 0)} m  D` : `← ${Math.abs(ez).toFixed(Math.abs(ez) < 10 ? 1 : 0)} m  A`) : '';
+      const fb = Math.abs(ex) > TOWER.catchXTol ? (ex > 0 ? `↑ ${Math.round(Math.abs(ex))} m${this.touch ? '' : '  W'}` : `↓ ${Math.round(Math.abs(ex))} m${this.touch ? '' : '  S'}`) : '';
+      const lr = Math.abs(ez) > TOWER.catchZTol ? (ez > 0 ? `→ ${Math.abs(ez).toFixed(Math.abs(ez) < 10 ? 1 : 0)} m${this.touch ? '' : '  D'}` : `← ${Math.abs(ez).toFixed(Math.abs(ez) < 10 ? 1 : 0)} m${this.touch ? '' : '  A'}`) : '';
       if (fb) parts.push(fb);
       if (lr) parts.push(lr);
     }

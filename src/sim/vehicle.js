@@ -154,7 +154,7 @@ export function throttleAssistValue(v, aDragY) {
 
 /**
  * Advance one vehicle by dt seconds.
- * input: { pitch: -1..1 (W=+1), roll: -1..1 (D=+1), thrUp: bool, thrDown: bool }
+ * input: { pitch: -1..1 (W=+1), roll: -1..1 (D=+1), thrUp: bool, thrDown: bool, thrTarget?: 0..1 (touch slider) }
  * assists: { stability, throttle, approach, flip }
  * env: { gustX, gustZ }
  */
@@ -172,8 +172,13 @@ export function stepVehicle(v, input, assists, env, dt) {
   const axis0 = bodyAxis(v);
   const cd0 = dragCoeff(v);
   const aDragY = -cd0 * rho * speed * v.vel.y; // positive when falling
-  const manualThr = input.thrUp || input.thrDown;
-  if (manualThr) {
+  // Touch slider gives a target; it moves the throttle at the same rate as holding an arrow.
+  const hasTarget = input.thrTarget !== undefined && input.thrTarget !== null;
+  const manualThr = input.thrUp || input.thrDown || hasTarget;
+  if (hasTarget && !input.thrUp && !input.thrDown) {
+    v.throttle = approach(v.throttle, clamp(input.thrTarget, 0, 1), spec.throttleRate * 1.5 * dt);
+    v.throttleAuto = false;
+  } else if (manualThr) {
     v.throttle = clamp(v.throttle + (input.thrUp ? 1 : -1) * spec.throttleRate * dt, 0, 1);
     v.throttleAuto = false;
   } else if (assists.throttle && v.flipped && !v.outOfFuel) {
