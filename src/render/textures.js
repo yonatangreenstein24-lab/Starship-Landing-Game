@@ -221,9 +221,11 @@ export function waterNormalTexture(seed = 21, scale = 0.03) {
   const img = g.createImageData(S, S);
   const waves = [];
   const r = rng(seed);
-  for (let i = 0; i < 18; i++) {
-    const kx = Math.round((r() - 0.5) * 14), ky = Math.round((r() - 0.3) * 10);
-    waves.push({ kx: kx || 1, ky, a: (0.3 + r()) / (1 + Math.hypot(kx, ky) * 0.15), p: r() * Math.PI * 2 });
+  // many waves with random directions and a falling spectrum, so the tile has no visible lattice
+  for (let i = 0; i < 64; i++) {
+    const kx = Math.round((r() - 0.5) * 40), ky = Math.round((r() - 0.45) * 34);
+    const k = Math.hypot(kx, ky) || 1;
+    waves.push({ kx: kx || 1, ky, a: (0.4 + r()) * 2.2 / Math.pow(1 + k * 0.35, 1.5), p: r() * Math.PI * 2 });
   }
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
     let dx = 0, dy = 0;
@@ -314,4 +316,79 @@ export function cloudSprite(seed = 5) {
   g.putImageData(img, 0, 0);
   const t = new THREE.CanvasTexture(c);
   return t;
+}
+
+/**
+ * Tileable close-up ground detail (about 7 m across): sandy soil grain, pebbles,
+ * bare patches and grass tufts. Stored as a linear multiplier around 0.5 with a
+ * slight tint, so the ground shader can scale whatever colour the land map gives.
+ */
+export function groundDetailTexture(seed = 61) {
+  const S = 512;
+  const [c, g] = canvas(S, S);
+  const r = rng(seed);
+  const img = g.createImageData(S, S);
+  for (let i = 0; i < S * S; i++) {
+    const v = 118 + (r() - 0.5) * 36;
+    img.data[i * 4] = v + 3; img.data[i * 4 + 1] = v; img.data[i * 4 + 2] = v - 4; img.data[i * 4 + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  // draw with wrap-around so the tile repeats seamlessly
+  const wrap = (fn) => { for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) { g.save(); g.translate(ox, oy); fn(); g.restore(); } };
+  const blot = (x, y, rad, col) => wrap(() => {
+    const grd = g.createRadialGradient(x, y, 0, x, y, rad);
+    grd.addColorStop(0, col); grd.addColorStop(1, col.replace(/[\d.]+\)$/, '0)'));
+    g.fillStyle = grd; g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  });
+  for (let i = 0; i < 70; i++) blot(r() * S, r() * S, 20 + r() * 70, r() < 0.5 ? 'rgba(150,140,118,0.35)' : 'rgba(92,90,74,0.3)');
+  for (let i = 0; i < 900; i++) { // pebbles and shell bits
+    const x = r() * S, y = r() * S, s = 0.8 + r() * 2.2;
+    const v = r() < 0.6 ? 160 + r() * 50 : 70 + r() * 30;
+    wrap(() => { g.fillStyle = `rgba(${v},${v - 6},${v - 14},0.8)`; g.beginPath(); g.ellipse(x, y, s, s * (0.6 + r() * 0.4), r() * 3, 0, 6.3); g.fill(); });
+  }
+  // grass tufts: blades fanning from a base, a shadow under each
+  for (let i = 0; i < 260; i++) {
+    const x = r() * S, y = r() * S, n = 8 + Math.floor(r() * 18), len = 8 + r() * 22;
+    const dry = r() < 0.45;
+    blot(x + 3, y + 3, len * 0.8, 'rgba(40,40,30,0.35)');
+    wrap(() => {
+      g.lineCap = 'round';
+      for (let k = 0; k < n; k++) {
+        const a = r() * Math.PI * 2, l = len * (0.5 + r() * 0.5);
+        const gr = dry ? [150 + r() * 40, 135 + r() * 30, 90 + r() * 20] : [70 + r() * 40, 88 + r() * 40, 40 + r() * 20];
+        g.strokeStyle = `rgba(${gr[0] | 0},${gr[1] | 0},${gr[2] | 0},0.9)`;
+        g.lineWidth = 1 + r() * 1.4;
+        g.beginPath(); g.moveTo(x, y);
+        g.quadraticCurveTo(x + Math.cos(a) * l * 0.5, y + Math.sin(a) * l * 0.5 - 2, x + Math.cos(a) * l, y + Math.sin(a) * l);
+        g.stroke();
+      }
+    });
+  }
+  return tex(c, { srgb: false, aniso: 8 });
+}
+
+/**
+ * Tileable mid-scale ground pattern (about 60 m across): organic patches of bare sand,
+ * grass, dark scrub and damp hollows. Linear multiplier around 0.5, like groundDetailTexture.
+ */
+export function groundPatchTexture(seed = 73) {
+  const S = 512;
+  const [c, g] = canvas(S, S);
+  const r = rng(seed);
+  g.fillStyle = 'rgb(118,118,118)';
+  g.fillRect(0, 0, S, S);
+  const wrap = (fn) => { for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) { g.save(); g.translate(ox, oy); fn(); g.restore(); } };
+  const blot = (x, y, rad, rgb, a) => wrap(() => {
+    const grd = g.createRadialGradient(x, y, 0, x, y, rad);
+    grd.addColorStop(0, `rgba(${rgb},${a})`); grd.addColorStop(0.55, `rgba(${rgb},${a * 0.7})`); grd.addColorStop(1, `rgba(${rgb},0)`);
+    g.fillStyle = grd; g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  });
+  // patches made of many overlapping blots so their edges are ragged, not round
+  const patch = (x, y, size, rgb, a, n) => { for (let i = 0; i < n; i++) blot(x + (r() - 0.5) * size, y + (r() - 0.5) * size, size * (0.12 + r() * 0.25), rgb, a); };
+  for (let i = 0; i < 26; i++) patch(r() * S, r() * S, 60 + r() * 120, '160,150,122', 0.22, 14); // bare sand
+  for (let i = 0; i < 30; i++) patch(r() * S, r() * S, 40 + r() * 90, '92,108,70', 0.22, 12);   // grass
+  for (let i = 0; i < 22; i++) patch(r() * S, r() * S, 20 + r() * 60, '50,58,38', 0.3, 10);     // scrub
+  for (let i = 0; i < 10; i++) patch(r() * S, r() * S, 30 + r() * 60, '84,86,82', 0.25, 8);      // damp hollows
+  for (let i = 0; i < 1400; i++) blot(r() * S, r() * S, 2 + r() * 6, r() < 0.5 ? '60,68,44' : '150,142,118', 0.35); // single shrubs, sand spots
+  return tex(c, { srgb: false, aniso: 8 });
 }

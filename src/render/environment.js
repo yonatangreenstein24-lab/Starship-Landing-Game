@@ -5,7 +5,8 @@
 // horizon stays seamless from the pad to 16 km. With altitude the sky darkens
 // toward navy, the horizon dips and thins, and the haze over the ground clears.
 import * as THREE from 'three';
-import { waterNormalTexture, cloudSprite, rng } from './textures.js';
+import { waterNormalTexture, cloudSprite, rng, groundDetailTexture, groundPatchTexture } from './textures.js';
+import { buildLandMaps, FAR, NEAR } from './terrain.js';
 
 export const COAST_X = 650;
 // Morning launch: the sun sits low over the Gulf (east = +x), behind the follow camera.
@@ -181,14 +182,89 @@ function skyMaterial() {
 
 // ---------------------------------------------------------------- land
 
-function landMaterial() {
+function landMaterial(maps) {
   const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0 });
+  const U = {
+    uFar: { value: maps.farTex }, uFarMask: { value: maps.farMask },
+    uNear: { value: maps.nearTex }, uNearMask: { value: maps.nearMask },
+    uFarB: { value: new THREE.Vector3(FAR.x0, FAR.z0, FAR.w) },
+    uNearB: { value: new THREE.Vector3(NEAR.x0, NEAR.z0, NEAR.w) },
+    uDetail: { value: groundDetailTexture() },
+    uPatch: { value: groundPatchTexture() },
+  };
   mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, U);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vLandW;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvLandW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vLandW;\n${NOISE_GLSL}\n${SKY_GLSL}\nfloat landWater;`)
+      .replace('#include <common>', `#include <common>
+        varying vec3 vLandW;
+        uniform sampler2D uFar, uFarMask, uNear, uNearMask, uDetail, uPatch;
+        uniform vec3 uFarB, uNearB;
+        ${NOISE_GLSL}
+        ${SKY_GLSL}
+        float landWater;
+        float edgeIn(vec2 uv, float k) { vec2 e = min(uv, 1.0 - uv); return smoothstep(0.0, k, min(e.x, e.y)); }
+        // House lots on a block grid: streets, roofs (two-tone gables), yards, trees, shadows.
+        vec3 houses(vec2 p, float dens, vec3 base, float fw) {
+          vec2 bs = vec2(128.0, 96.0);
+          vec2 bc = floor(p / bs);
+          vec2 bl = p - bc * bs;
+          float hb = hash12(bc);
+          float street = 1.0 - step(6.0, bl.x) * step(bl.x, bs.x - 6.0) * step(6.0, bl.y) * step(bl.y, bs.y - 6.0);
+          vec2 q = bl - 6.0;
+          float depth = (bs.y - 12.0) * 0.5;
+          float row = step(depth, q.y);
+          float lotW = 16.0 + 6.0 * hb;
+          float lx = floor(q.x / lotW);
+          float lh = hash12(bc * 17.0 + vec2(lx, row) + 3.1);
+          vec2 lq = vec2(q.x - lx * lotW, q.y - row * depth);
+          float hw = lotW * (0.5 + 0.22 * lh), hd = 10.0 + 6.0 * fract(lh * 7.13);
+          float front = row > 0.5 ? depth - 7.0 - hd : 7.0;
+          vec2 hc = vec2(lotW * 0.5, front + hd * 0.5);
+          float has = step(1.0 - dens * 1.25, fract(lh * 3.7));
+          vec2 dh = abs(lq - hc) - vec2(hw, hd) * 0.5;
+          float house = step(max(dh.x, dh.y), 0.0) * has;
+          vec2 so = -SUN_DIR.xz / SUN_DIR.y * 4.5;
+          vec2 ds = abs(lq - hc - so) - vec2(hw, hd) * 0.5;
+          float shadow = step(max(ds.x, ds.y), 0.0) * has * (1.0 - house);
+          float pr = fract(lh * 11.3);
+          vec3 roof = pr < 0.3 ? vec3(0.20, 0.20, 0.20) : pr < 0.5 ? vec3(0.34, 0.29, 0.23) : pr < 0.65 ? vec3(0.32, 0.12, 0.06) : pr < 0.8 ? vec3(0.55, 0.55, 0.53) : vec3(0.10, 0.09, 0.08);
+          roof *= (lq.x < hc.x) == (SUN_DIR.x < 0.0) ? 0.78 : 1.08;
+          vec3 yard = mix(vec3(0.20, 0.19, 0.12), vec3(0.09, 0.12, 0.05), fract(lh * 5.9));
+          float tree = smoothstep(0.62, 0.72, vnoise(p * 0.11) * 0.75 + vnoise(p * 0.37) * 0.35) * (1.0 - house) * (1.0 - street);
+          vec3 col = yard;
+          col *= 1.0 - 0.45 * shadow;
+          col = mix(col, vec3(0.05, 0.07, 0.03) * (0.8 + 0.4 * vnoise(p * 0.9)), tree);
+          col = mix(col, roof, house);
+          col = mix(col, vec3(0.085, 0.085, 0.08), street);
+          return mix(col, base, smoothstep(1.2, 5.0, fw));
+        }
+        // Big flat roofs and parking lots.
+        vec3 commercial(vec2 p, vec3 base, float fw) {
+          vec2 bs = vec2(160.0, 120.0);
+          vec2 bc = floor(p / bs);
+          vec2 bl = p - bc * bs;
+          float h = hash12(bc + 9.0);
+          vec2 sz = vec2(60.0 + 70.0 * h, 40.0 + 50.0 * fract(h * 7.0));
+          vec2 c = vec2(bs.x * 0.5, bs.y - 10.0 - sz.y * 0.5);
+          vec2 d = abs(bl - c) - sz * 0.5;
+          float roofM = step(max(d.x, d.y), 0.0);
+          vec2 ds = abs(bl - c + SUN_DIR.xz / SUN_DIR.y * 8.0) - sz * 0.5;
+          float sh = step(max(ds.x, ds.y), 0.0) * (1.0 - roofM);
+          float street = 1.0 - step(7.0, bl.x) * step(bl.x, bs.x - 7.0) * step(7.0, bl.y) * step(bl.y, bs.y - 7.0);
+          vec3 lot = vec3(0.11, 0.11, 0.105);
+          vec2 cell = floor(p / vec2(2.8, 5.5));
+          float car = step(0.55, hash12(cell)) * step(0.3, fract(p.x / 2.8)) * step(fract(p.y / 5.5), 0.8);
+          vec3 carCol = vec3(hash12(cell + 1.0), hash12(cell + 2.0), hash12(cell + 3.0)) * 0.5 + 0.08;
+          lot = mix(lot, carCol, car * 0.9);
+          vec3 roof = mix(vec3(0.42, 0.42, 0.41), vec3(0.62, 0.62, 0.60), fract(h * 3.3));
+          roof *= 0.92 + 0.08 * step(0.5, fract(bl.x / 9.0));
+          vec3 col = mix(lot * (1.0 - 0.5 * sh), roof, roofM);
+          col = mix(col, vec3(0.085), street);
+          return mix(col, base, smoothstep(1.5, 6.0, fw));
+        }`)
       .replace('#include <color_fragment>', /* glsl */`
         #include <color_fragment>
         {
@@ -197,69 +273,86 @@ function landMaterial() {
           float shore = shoreX(p.y);
           float dx = shore - p.x; // metres inland from the waterline
           if (dx < -0.5) discard;
-          float big = fbm(p * 0.00022);
-          float mid = fbm(p * 0.0021 + 3.0);
-          float fine = vnoise(p * 0.09) * (1.0 - smoothstep(150.0, 900.0, camD));
-          float grain = vnoise(p * 0.9) * (1.0 - smoothstep(20.0, 140.0, camD));
-          vec3 sand = vec3(0.36, 0.31, 0.23);
-          vec3 drySand = vec3(0.50, 0.45, 0.35);
-          vec3 wetSand = vec3(0.22, 0.20, 0.16);
-          vec3 scrub = vec3(0.12, 0.13, 0.075);
-          vec3 grass = vec3(0.19, 0.20, 0.11);
-          vec3 mud = vec3(0.26, 0.25, 0.21);
-          vec3 salt = vec3(0.52, 0.51, 0.48);
-          vec3 lagoon = vec3(0.035, 0.07, 0.085);
-          // inland: scrub and grass patches over sandy soil
-          float veg = smoothstep(0.36, 0.56, mid * 0.6 + big * 0.5 + fine * 0.15);
-          vec3 col = mix(sand, mix(grass, scrub, smoothstep(0.4, 0.7, fine + mid * 0.3)), veg * 0.85);
-          // tidal flats and salt pans further inland
-          float flats = smoothstep(0.50, 0.58, big + 0.12 * mid) * smoothstep(900.0, 1800.0, dx);
-          col = mix(col, mix(mud, salt, smoothstep(0.45, 0.7, mid)), flats);
-          // South Bay style lagoon water with muddy margins
-          float lagZone = smoothstep(2200.0, 3200.0, dx) * (1.0 - smoothstep(9000.0, 14000.0, dx));
-          float lag = smoothstep(0.665, 0.69, big + 0.06 * mid) * lagZone;
-          float margin = smoothstep(0.635, 0.665, big + 0.06 * mid) * lagZone;
-          col = mix(col, wetSand * 1.1, margin * (1.0 - lag));
-          col = mix(col, lagoon, lag);
-          // Laguna Madre behind South Padre Island, and Brazos Santiago Pass
-          float northOfPass = 1.0 - smoothstep(${PASS_Z.toFixed(1)} - 60.0, ${PASS_Z.toFixed(1)} + 60.0, p.y);
-          float lagunaInner = smoothstep(${LAGUNA_W0.toFixed(1)} - 60.0, ${LAGUNA_W0.toFixed(1)} + 60.0, dx + mid * 90.0);
-          float lagunaOuter = 1.0 - smoothstep(${LAGUNA_W1.toFixed(1)} - 120.0, ${LAGUNA_W1.toFixed(1)} + 120.0, dx + mid * 500.0);
-          float laguna = northOfPass * lagunaInner * lagunaOuter;
-          float pass = (1.0 - smoothstep(360.0, 460.0, abs(p.y - ${PASS_Z.toFixed(1)}) + mid * 60.0)) * lagunaOuter;
-          float bay = max(laguna, pass);
-          vec3 bayCol = mix(vec3(0.05, 0.13, 0.14), vec3(0.03, 0.08, 0.10), smoothstep(0.3, 0.7, mid));
-          col = mix(col, bayCol, bay);
-          landWater = max(lag, bay);
-          // towns: Brownsville, Port Isabel, South Padre Island, Starbase village
-          vec2 bq = (p - vec2(${BROWNSVILLE.x.toFixed(1)}, ${BROWNSVILLE.z.toFixed(1)})) * vec2(1.0, 1.25);
-          float town = 1.0 - smoothstep(${(BROWNSVILLE.r * 0.75).toFixed(1)}, ${(BROWNSVILLE.r * 1.05).toFixed(1)}, length(bq) + mid * 900.0);
-          vec2 pq = vec2(dx - ${PORT_ISABEL.dx.toFixed(1)} - 900.0, p.y - ${PORT_ISABEL.z.toFixed(1)});
-          town = max(town, 1.0 - smoothstep(900.0, 1500.0, length(pq * vec2(0.8, 0.7))));
-          float spi = step(p.y, ${(PASS_Z - 700).toFixed(1)}) * step(-16000.0, p.y) * smoothstep(180.0, 260.0, dx) * (1.0 - smoothstep(${(LAGUNA_W0 - 150).toFixed(1)}, ${(LAGUNA_W0 - 40).toFixed(1)}, dx));
-          town = max(town, spi * 0.9);
-          town = max(town, (1.0 - smoothstep(250.0, 420.0, length((p - vec2(-3650.0, 150.0)) * vec2(0.7, 1.3)))) * 0.8);
-          town *= 1.0 - bay;
-          vec2 grid = abs(fract(p / 110.0) - 0.5);
-          float street = (1.0 - smoothstep(0.035, 0.06, min(grid.x, grid.y))) * (1.0 - smoothstep(6000.0, 26000.0, camD));
-          vec3 townCol = mix(vec3(0.33, 0.32, 0.30), vec3(0.20, 0.23, 0.15), smoothstep(0.55, 0.8, fine + mid * 0.4));
-          townCol = mix(townCol, vec3(0.17, 0.17, 0.17), street);
-          col = mix(col, townCol, town);
+          vec2 fwv = fwidth(p);
+          float fw = max(fwv.x, fwv.y);
+          vec2 fuv = (p - uFarB.xy) / uFarB.z;
+          vec2 nuv = (p - uNearB.xy) / uNearB.z;
+          vec3 col = texture2D(uFar, fuv).rgb;
+          vec3 msk = texture2D(uFarMask, fuv).rgb;
+          float inN = edgeIn(nuv, 0.04);
+          col = mix(col, texture2D(uNear, nuv).rgb, inN);
+          msk = mix(msk, texture2D(uNearMask, nuv).rgb, inN);
+          float inF = edgeIn(fuv, 0.05);
+          col = mix(vec3(0.27, 0.25, 0.17), col, inF);
+          msk *= inF;
+          float big = fbm(p * 0.00035);
+          float mid = vnoise(p * 0.004);
+          float fine = vnoise(p * 0.05);
+          float grain = vnoise(p * 0.6);
+          float water = smoothstep(0.35, 0.75, msk.b);
+          float field = smoothstep(0.75, 0.95, msk.g);
+          float paved = smoothstep(0.3, 0.42, msk.g) * (1.0 - smoothstep(0.58, 0.7, msk.g));
+          float built = smoothstep(0.24, 0.32, msk.r);
+          float comm = smoothstep(0.76, 0.84, msk.r);
+          float park = smoothstep(0.08, 0.12, msk.r) * (1.0 - built);
+          float natural = (1.0 - water) * (1.0 - field) * (1.0 - paved) * (1.0 - built) * (1.0 - park);
+          // broad tonal drift so neighbouring map pixels don't read as flat
+          col *= 0.9 + 0.2 * big;
+          // natural ground: scrub clumps, sand, bushes close up
+          float dNear = 1.0 - smoothstep(1.5, 7.0, fw);
+          float dVery = 1.0 - smoothstep(0.3, 1.6, fw);
+          col *= mix(1.0, 0.9 + 0.2 * fine, natural * (1.0 - smoothstep(8.0, 40.0, fw)));
+          // low scrub: soft clumps a few metres across, darker with a little shadow on the far side
+          float clump = vnoise(p * 0.16) * 0.6 + vnoise(p * 0.55 + 3.7) * 0.4;
+          float bush = smoothstep(0.58, 0.78, clump + (mid - 0.5) * 0.25);
+          col = mix(col, col * 0.55 + vec3(0.010, 0.016, 0.004), bush * natural * dNear * 0.7);
+          // mid-scale patches of sand, grass and scrub (two scales, faded with the pixel footprint)
+          vec3 pt1 = texture2D(uPatch, p / 61.0).rgb;
+          vec3 pt2 = texture2D(uPatch, mat2(-0.8, 0.6, -0.6, -0.8) * p / 233.0).rgb;
+          vec3 ptc = mix(pt1, pt2, smoothstep(0.35, 0.65, vnoise(p * 0.006))) * 2.12;
+          float pK = (1.0 - smoothstep(3.0, 25.0, fw)) * (natural + 0.4 * park);
+          col *= mix(vec3(1.0), ptc, clamp(pK, 0.0, 1.0));
+          // close-up soil, pebbles and grass tufts from the detail texture at two scales
+          vec3 dt1 = texture2D(uDetail, p / 6.5).rgb;
+          vec3 dt2 = texture2D(uDetail, mat2(0.6, 0.8, -0.8, 0.6) * p / 23.0).rgb;
+          vec3 dtl = mix(dt1, dt2, smoothstep(0.3, 0.7, vnoise(p * 0.04))) * 2.15;
+          float dK = (1.0 - smoothstep(0.08, 0.9, fw)) * (natural + 0.6 * paved + 0.5 * park + 0.8 * (1.0 - smoothstep(0.0, 160.0, dx)));
+          col *= mix(vec3(1.0), dtl, clamp(dK, 0.0, 1.0));
+          // fields: crop rows, one direction per quarter-mile cell
+          vec2 cell = floor(p / 402.3);
+          float ang = hash12(cell) < 0.5 ? 0.0 : 1.5708;
+          float rows = sin(dot(p, vec2(cos(ang), sin(ang))) * 6.283 / 5.0);
+          col *= mix(1.0, 0.9 + 0.1 * rows, field * (1.0 - smoothstep(0.8, 2.6, fw)));
+          col *= mix(1.0, 0.9 + 0.2 * vnoise(p * 0.02 + 7.0), field);
+          // parks: lawn and trees
+          float ptree = smoothstep(0.58, 0.7, vnoise(p * 0.08) * 0.7 + vnoise(p * 0.31) * 0.4);
+          col = mix(col, mix(col, vec3(0.05, 0.07, 0.03), ptree), park * dNear);
+          // towns
+          float dens = clamp((msk.r - 0.3) / 0.4, 0.0, 1.0);
+          if (built > 0.0) {
+            vec3 res = houses(p, dens, col, fw);
+            vec3 com = commercial(p, col, fw);
+            col = mix(col, mix(res, com, comm), built);
+          }
+          // paved: slight wear and patching up close
+          col *= mix(1.0, 0.9 + 0.2 * vnoise(p * 0.15), paved * dNear);
+          landWater = water;
           // beach: dune line, dry sand, wet sand at the waterline
           float duneVeg = smoothstep(150.0, 210.0, dx + mid * 40.0) * (1.0 - smoothstep(260.0, 340.0, dx));
-          col = mix(col, mix(col, grass * 1.05, 0.6), duneVeg * 0.6);
-          col = mix(col, drySand, (1.0 - smoothstep(110.0, 170.0, dx + mid * 30.0)));
-          col = mix(col, sand * 0.9, (1.0 - smoothstep(18.0, 45.0, dx)));
-          col = mix(col, wetSand, (1.0 - smoothstep(0.0, 16.0, dx)));
-          // roads: Highway 4 inland from the pad, and the beach access
-          float road = (1.0 - smoothstep(5.0, 6.5, abs(p.y - 120.0))) * step(p.x, -40.0);
-          road = max(road, (1.0 - smoothstep(4.0, 5.5, abs(p.x + 150.0))) * step(-380.0, p.y) * step(p.y, 180.0));
-          col = mix(col, vec3(0.20, 0.20, 0.19), road * (1.0 - smoothstep(4000.0, 9000.0, camD)));
-          col *= 0.86 + 0.22 * fine + 0.12 * grain;
+          vec3 drySand = vec3(0.50, 0.45, 0.35), sand = vec3(0.36, 0.31, 0.23), wetSand = vec3(0.22, 0.20, 0.16);
+          float beachK = 1.0 - water;
+          col = mix(col, mix(col, vec3(0.16, 0.18, 0.10), 0.5), duneVeg * 0.5 * beachK);
+          col = mix(col, drySand * (0.92 + 0.12 * fine), (1.0 - smoothstep(110.0, 170.0, dx + mid * 30.0)) * beachK);
+          col = mix(col, sand * 0.9, (1.0 - smoothstep(18.0, 45.0, dx)) * beachK);
+          col = mix(col, wetSand, (1.0 - smoothstep(0.0, 16.0, dx)) * beachK);
+          // tyre tracks along the beach close up
+          float tracks = (1.0 - smoothstep(0.0, 0.6, abs(fract((dx - 60.0) / 2.1) - 0.5) * 2.1 - 0.35)) * step(50.0, dx) * step(dx, 75.0);
+          col *= 1.0 - 0.12 * tracks * dVery * beachK;
           diffuseColor.rgb = col;
         }`)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.14, landWater);');
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.12, landWater);');
   };
+  mat.customProgramCacheKey = () => 'land-v2';
   return mat;
 }
 
@@ -296,10 +389,18 @@ function oceanMaterial() {
         float d = p.x - shoreX(p.y); // metres offshore
         if (d < -2.0) discard;
         float camD = length(cameraPosition - vW);
-        vec2 n = nrm(p * 0.013 + vec2(uTime * 0.011, uTime * 0.004)) * 0.55
-               + nrm(p * 0.051 + vec2(-uTime * 0.019, uTime * 0.013)) * 0.30
-               + nrm(p * 0.0021 + vec2(uTime * 0.002, -uTime * 0.0015)) * 0.65;
-        n *= mix(1.0, 0.18, smoothstep(300.0, 9000.0, camD));
+        // four octaves, each rotated so the tiles never line up; small waves fade out
+        // with the pixel footprint so the sea doesn't shimmer into a grid at a distance
+        vec2 fwv = fwidth(p);
+        float fwo = max(fwv.x, fwv.y);
+        mat2 r1 = mat2(0.8, 0.6, -0.6, 0.8), r2 = mat2(0.28, -0.96, 0.96, 0.28), r3 = mat2(-0.5, 0.866, -0.866, -0.5);
+        vec2 n = nrm(r1 * p * 0.013 + vec2(uTime * 0.011, uTime * 0.004)) * 0.5 * (1.0 - smoothstep(3.0, 20.0, fwo))
+               + nrm(r2 * p * 0.047 + vec2(-uTime * 0.019, uTime * 0.013)) * 0.3 * (1.0 - smoothstep(0.8, 5.0, fwo))
+               + nrm(r3 * p * 0.0031 + vec2(uTime * 0.003, -uTime * 0.002)) * 0.55 * (1.0 - smoothstep(15.0, 90.0, fwo))
+               + nrm(p * 0.00047 + vec2(uTime * 0.0004, 0.0)) * 0.45;
+        n *= 0.75 + 0.5 * vnoise(p * 0.0015 + uTime * 0.01);
+        n *= mix(1.0, 0.3, smoothstep(0.4, 5.0, fwo));
+        n *= mix(1.0, 0.35, smoothstep(2000.0, 20000.0, camD));
         vec3 N = normalize(vec3(n.x, 1.0, n.y));
         vec3 V = normalize(cameraPosition - vW);
         vec3 R = reflect(-V, N);
@@ -459,7 +560,8 @@ export function buildEnvironment(scene, renderer, { mobile = false } = {}) {
 
   // Land: a huge plane; the shader paints the coast and cuts away the sea side.
   const ground = ringGeometry();
-  const land = new THREE.Mesh(ground, landMaterial());
+  const landMaps = buildLandMaps({ mobile });
+  const land = new THREE.Mesh(ground, landMaterial(landMaps));
   land.receiveShadow = true;
   land.frustumCulled = false;
   scene.add(land);
@@ -472,7 +574,7 @@ export function buildEnvironment(scene, renderer, { mobile = false } = {}) {
   const clouds = buildClouds();
   scene.add(clouds);
 
-  return { sky, sun, hemi, land, ocean, clouds, envMaps, envIdx: 0, scene, shadowSpan: 140 };
+  return { sky, sun, hemi, land, landMaps, ocean, clouds, envMaps, envIdx: 0, scene, shadowSpan: 140 };
 }
 
 /**

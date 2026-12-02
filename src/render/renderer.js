@@ -14,6 +14,7 @@ import { buildCatchGuide, updateCatchGuide, flashCatch } from './catch.js';
 import { createPost } from './post.js';
 import { buildSpace, updateSpace } from './space.js';
 import { buildCity } from './city.js';
+import { buildProps } from './props.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const tmpV = V(), tmpA = V(), tmpB = V();
@@ -48,7 +49,8 @@ export class GameRenderer {
     this.ship = buildShip();
     this.scene.add(this.booster.root, this.ship.root);
     this.catchGuide = buildCatchGuide(this.scene);
-    this.city = buildCity(this.scene);
+    this.city = buildCity(this.scene, this.env.landMaps, { mobile });
+    this.props = buildProps(this.scene, this.env.landMaps, { mobile });
     this.space = buildSpace(this.scene);
     this.spaceOn = false;
     this.smoke = new ParticleField(2600);
@@ -102,7 +104,10 @@ export class GameRenderer {
     return { pixelRatio: this.fixedPR || this.pr, frameMs: +this.perf.ema.toFixed(1), calls: info.render.calls, triangles: info.render.triangles, smoke: this.smoke.live, fire: this.fire.live };
   }
 
-  // Keep the Artifact responsive: lower the resolution when frames run long, raise it when there is headroom.
+  // Keep the Artifact responsive: lower the resolution when frames run long, and climb
+  // back when the frame rate is steady. A 60 Hz display never runs faster than ~16.7 ms,
+  // so "steady" means near the refresh rate; a level that caused a drop right after a
+  // raise is not retried for a minute.
   _adaptResolution() {
     const now = performance.now();
     const p = this.perf;
@@ -111,17 +116,25 @@ export class GameRenderer {
       p.ema += (ms - p.ema) * 0.05;
     }
     p.lastNow = now;
-    if (this.fixedPR || document.hidden || now - p.lastAdjust < 1500) return;
+    if (this.fixedPR || document.hidden) return;
+    const floor = this.mobile ? 0.75 : (p.ema > 45 ? 0.75 : 1);
+    const since = now - p.lastAdjust;
     let next = this.pr;
-    if (p.ema > 24 && this.pr > 0.75) next = Math.max(0.75, this.pr - 0.25);
-    else if (p.ema < 13 && this.pr < this.maxPR) next = Math.min(this.maxPR, this.pr + 0.25);
-    if (next !== this.pr) { this.pr = next; this.resize(); p.lastAdjust = now; p.ema = 16; }
+    if (p.ema > 23 && since > 1500 && this.pr > floor) {
+      next = Math.max(floor, this.pr - 0.25);
+      if (p.lastRaise && now - p.lastRaise < 5000) { p.ceiling = next; p.ceilingUntil = now + 60000; }
+    } else if (p.ema < 18.5 && since > 4000 && this.pr < this.maxPR) {
+      const cap = p.ceiling && now < p.ceilingUntil ? p.ceiling : this.maxPR;
+      if (this.pr < cap) { next = Math.min(cap, this.pr + 0.25); p.lastRaise = now; }
+    }
+    if (next !== this.pr) { this.pr = next; this.resize(); p.lastAdjust = now; p.ema = 17; }
   }
 
   render(game, view, dt) {
     this._adaptResolution();
     this.time += dt;
     const t = this.time;
+    if (!this.spaceOn) this.props.update(t, dt);
     updateSite(this.site, game.tower, game.rules);
     this.boom.visible = !(view.camera === 'tower' && !game.intro && game.phase !== 'interlude');
 
@@ -196,7 +209,7 @@ export class GameRenderer {
     if (this.spaceOn === on) return;
     this.spaceOn = on;
     const env = this.env;
-    for (const o of [env.sky, env.land, env.ocean, env.clouds, this.site.site, this.city.mesh, this.city.extras]) o.visible = !on;
+    for (const o of [env.sky, env.land, env.ocean, env.clouds, this.site.site, this.city.mesh, this.city.extras, this.props.group]) o.visible = !on;
     this.space.group.visible = on;
     if (on) { this.smoke.clear(); }
   }
