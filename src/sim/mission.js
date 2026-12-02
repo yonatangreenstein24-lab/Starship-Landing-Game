@@ -1,0 +1,303 @@
+// Mission state machine: intro -> booster flight -> booster caught (checkpoint)
+// -> interlude (mission clock advances) -> ship flight -> mission complete.
+// Crashes go to 'crashed' with a plain-English outcome; retry() restarts the
+// current vehicle just before its reentry and keeps the booster checkpoint.
+
+import { SIM_DT, VEHICLES, DEFAULT_ASSISTS, TOWER, timeWarpFor, DEG } from './constants.js';
+import { createVehicle, stepVehicle, pinHeight, pinPoint, bodyAxis, tiltFromVertical } from './vehicle.js';
+import { createTower, stepTower, evaluateCatch, checkCollisions } from './tower.js';
+import { INTRO_DURATION, introPose } from './intro.js';
+
+export const PHASES = ['intro', 'briefing', 'flight', 'caught', 'interlude', 'crashed', 'complete'];
+const INTERLUDE_DURATION = 4.5;
+
+export class Game {
+  constructor() {
+    this.assists = { ...DEFAULT_ASSISTS };
+    this.paused = false;
+    this.restartMission();
+  }
+
+  restartMission() {
+    this.checkpoint = { boosterCaught: false, booster: null, ship: null };
+    this.stage = 'booster';
+    this.phase = 'intro';
+    this.introT = 0;
+    this.vehicle = null;
+    this.tower = createTower(VEHICLES.booster.armTop);
+    this.missionTime = -5;
+    this.outcome = null;
+    this.events = [];
+    this.attempts = { booster: 0, ship: 0 };
+    this.phaseT = 0;
+    this._acc = 0;
+    this.timeWarp = 1;
+    this.flightT = 0;
+    this.emit('phase');
+  }
+
+  emit(type, data = {}) {
+    this.events.push({ type, phase: this.phase, stage: this.stage, ...data });
+    if (this.events.length > 64) this.events.shift();
+  }
+
+  get intro() {
+    return this.phase === 'intro' ? introPose(this.introT) : null;
+  }
+
+  skipIntro() {
+    if (this.phase === 'intro') this._enterBriefing('booster');
+  }
+
+  _enterBriefing(stage) {
+    this.stage = stage;
+    this.phase = 'briefing';
+    this.phaseT = 0;
+    this.vehicle = createVehicle(stage);
+    this.tower = createTower(VEHICLES[stage].armTop);
+    this.missionTime = VEHICLES[stage].start.missionTime;
+    this.outcome = null;
+    this.flightT = 0;
+    this._acc = 0;
+    this.timeWarp = timeWarpFor(this.vehicle.pos.y);
+    this._prevPin = pinHeight(this.vehicle);
+    this._fuelWarned = false;
+    this.emit('phase');
+  }
+
+  startFlight() {
+    if (this.phase !== 'briefing') return;
+    this.phase = 'flight';
+    this.phaseT = 0;
+    this.attempts[this.stage]++;
+    this.emit('phase');
+  }
+
+  retry() {
+    if (this.phase !== 'crashed') return;
+    this._enterBriefing(this.stage);
+  }
+
+  // Advance from a caught booster to the interlude, or from the interlude to Starship.
+  continue() {
+    if (this.phase === 'caught' && this.stage === 'booster') {
+      this.phase = 'interlude';
+      this.phaseT = 0;
+      this._interludeFrom = this.missionTime;
+      this.emit('phase');
+    } else if (this.phase === 'interlude') {
+      this._enterBriefing('ship');
+    }
+  }
+
+  toggleAssist(name) {
+    if (name in this.assists) {
+      this.assists[name] = !this.assists[name];
+      this.emit('assist', { name, on: this.assists[name] });
+    }
+  }
+
+  /** Advance by dt real seconds with the given control input. */
+  step(dt, input = {}) {
+    if (this.paused) return;
+    dt = Math.min(dt, 0.1);
+    this.phaseT += dt;
+    switch (this.phase) {
+      case 'intro':
+        this.introT += dt;
+        this.missionTime = this.introT - 5;
+        if (this.introT >= INTRO_DURATION) this._enterBriefing('booster');
+        return;
+      case 'briefing':
+        return;
+      case 'flight':
+        this._stepFlight(dt, input);
+        return;
+      case 'caught':
+      case 'complete':
+        this._stepPhysics(dt, null, true);
+        if (this.phase === 'caught' && this.phaseT > 5.5) this.continue();
+        return;
+      case 'interlude': {
+        const target = VEHICLES.ship.start.missionTime;
+        const k = Math.min(1, this.phaseT / (INTERLUDE_DURATION - 0.8));
+        const e = k * k * (3 - 2 * k);
+        this.missionTime = this._interludeFrom + (target - this._interludeFrom) * e;
+        if (this.phaseT >= INTERLUDE_DURATION) this.continue();
+        return;
+      }
+      case 'crashed':
+        this._stepPhysics(dt, null, false);
+        return;
+    }
+  }
+
+  _stepFlight(dt, input) {
+    this._stepPhysics(dt, input, false);
+  }
+
+  _stepPhysics(dt, input, frozenVehicle) {
+    const v = this.vehicle;
+    if (!v) return;
+    this.timeWarp = this.phase === 'flight' ? timeWarpFor(v.pos.y) : 1;
+    this._acc += dt * this.timeWarp;
+    const zero = { pitch: 0, roll: 0, thrUp: false, thrDown: false };
+    while (this._acc >= SIM_DT) {
+      this._acc -= SIM_DT;
+      this.missionTime += SIM_DT;
+      if (frozenVehicle || v.caught) {
+        stepTower(this.tower, v, SIM_DT);
+        this._settleCaught(v);
+        continue;
+      }
+      if (v.destroyed) { stepTower(this.tower, null, SIM_DT); continue; }
+      const flying = this.phase === 'flight';
+      if (!flying && !v.destroyed) { v.throttle = 0; }
+      const t = this.missionTime;
+      const lowFactor = Math.min(1, Math.max(0.35, v.pos.y / 3000));
+      const env = {
+        gustX: 0.22 * lowFactor * Math.sin(t * 0.31 + 1.7) + 0.08 * Math.sin(t * 1.13),
+        gustZ: 0.2 * lowFactor * Math.sin(t * 0.23 + 0.4) + 0.07 * Math.sin(t * 0.97 + 2),
+        torqueX: 0.5 * DEG * Math.sin(t * 0.7 + 0.3),
+        torqueZ: 0.5 * DEG * Math.sin(t * 0.53 + 1.1),
+      };
+      stepVehicle(v, flying ? input : zero, this.assists, env, SIM_DT);
+      if (flying) this.flightT += SIM_DT;
+      stepTower(this.tower, v, SIM_DT);
+      if (flying && v.outOfFuel && !this._fuelWarned) { this._fuelWarned = true; this.emit('fuel-out'); }
+      this._checkOutcome(v);
+      if (this.phase !== 'flight' && this.phase !== 'crashed') break;
+    }
+  }
+
+  _checkOutcome(v) {
+    const pin = pinHeight(v);
+    const top = this.tower.top;
+    const flying = this.phase === 'flight';
+    // Catch: pins reach the arm tops.
+    if (flying && this._prevPin > top && pin <= top) {
+      const res = evaluateCatch(v, this.tower);
+      if (res && res.ok) { this._caught(v); this._prevPin = pin; return; }
+      if (res && !res.ok) { this._crash(res, true); this._prevPin = pin; return; }
+    }
+    this._prevPin = pin;
+    const hit = checkCollisions(v, this.tower);
+    if (hit) {
+      v.destroyed = true;
+      v.lit = false;
+      if (flying) this._crash(hit, true);
+      else this.emit('impact');
+      return;
+    }
+    if (flying && pin < top - TOWER.missBelow) {
+      this._crash(this._missReason(v), false);
+    }
+  }
+
+  _missReason(v) {
+    const tipX = TOWER.faceX + TOWER.armLength;
+    const pp = pinPoint(v);
+    const dz = pp.z, dx = pp.x;
+    const dist = Math.hypot(dx - TOWER.catchX, dz);
+    if (dist > 150) {
+      const dir = dx > 0 && Math.abs(dz) < dx ? 'short of the tower, out toward the sea' : Math.abs(dz) >= Math.abs(dx) ? `to the ${dz > 0 ? 'left' : 'right'} of the tower` : 'past the tower';
+      return { reason: `Missed the tower by ${dist.toFixed(0)} m`, detail: `It dropped below arm height ${dir}. Steer earlier: use the alignment display and keep the dot heading for the gap.` };
+    }
+    if (dx > tipX) return { reason: `Flew past ${(dx - tipX).toFixed(0)} m beyond the arm tips`, detail: 'It never entered the gap between the arms. Press W to move in toward the tower and stop over the yellow catch rails.' };
+    const side = dz > 0 ? 'left' : 'right';
+    return { reason: `Passed beside the arms on the ${side}`, detail: `It dropped ${Math.abs(dz).toFixed(0)} m off centre, outside the gap. Use ${dz > 0 ? 'D' : 'A'} to slide into the middle before descending.` };
+  }
+
+  _caught(v) {
+    v.caught = true;
+    v.lit = false;
+    v.throttle = 0;
+    this.tower.status = 'caught';
+    this.tower.catchT = 0;
+    this._catchFrom = { x: pinPoint(v).x, z: pinPoint(v).z, theta: v.theta, phi: v.phi };
+    const pp = pinPoint(v);
+    const result = {
+      offset: Math.hypot(pp.x - TOWER.catchX, pp.z),
+      descent: -v.vel.y,
+      horiz: Math.hypot(v.vel.x, v.vel.z),
+      tilt: tiltFromVertical(v) / DEG,
+      fuel: v.fuel,
+      flightTime: this.flightT,
+      assists: { ...this.assists },
+      missionTime: this.missionTime,
+    };
+    v.vel = { x: 0, y: 0, z: 0 };
+    this.checkpoint[this.stage] = result;
+    if (this.stage === 'booster') {
+      this.checkpoint.boosterCaught = true;
+      this.phase = 'caught';
+    } else {
+      this.phase = 'complete';
+    }
+    this.phaseT = 0;
+    this.emit('caught', { result });
+    this.emit('phase');
+  }
+
+  // After a catch, arms close and center the vehicle; it settles onto the shock absorbers.
+  _settleCaught(v) {
+    if (!v.caught || !this._catchFrom) return;
+    const k = Math.min(1, this.tower.catchT / 1.2);
+    const e = k * k * (3 - 2 * k);
+    const f = this._catchFrom;
+    // Pin point slides to the centre of the rails while the hull straightens.
+    const px = f.x + (TOWER.catchX - f.x) * e;
+    const pz = f.z * (1 - e);
+    v.theta = f.theta * (1 - e);
+    v.phi = f.phi * (1 - e);
+    v.thetaRate = v.phiRate = 0;
+    const ax = bodyAxis(v);
+    const d = v.spec.pinOffset;
+    v.pos.x = px - ax.x * d;
+    v.pos.z = pz - ax.z * d;
+    v.pos.y = this.tower.top - this.tower.dip - ax.y * d;
+    v.lit = false;
+  }
+
+  _crash(res, destroyed) {
+    const v = this.vehicle;
+    let { reason, detail } = res;
+    if (v.kind === 'ship' && !v.flipped) {
+      detail = `Starship was still belly-first. ${detail} To flip: at about 1 km raise throttle above 25% and hold S, or turn on Flip assist (4).`;
+    }
+    if (v.outOfFuel) detail = `${detail} It had also run out of propellant.`;
+    this.outcome = {
+      reason,
+      detail,
+      stage: this.stage,
+      altitude: v.pos.y,
+      descent: -v.vel.y,
+      offset: Math.hypot(pinPoint(v).x - TOWER.catchX, pinPoint(v).z),
+    };
+    if (destroyed) { v.destroyed = true; v.lit = false; }
+    v.throttle = 0;
+    this.phase = 'crashed';
+    this.phaseT = 0;
+    this.tower.status = this.tower.status === 'caught' ? 'caught' : 'missed';
+    this.emit('crash', { outcome: this.outcome });
+    this.emit('phase');
+  }
+
+  // A compact, comparable snapshot of the simulation (used by tests).
+  snapshot() {
+    const v = this.vehicle;
+    return JSON.parse(JSON.stringify({
+      phase: this.phase,
+      stage: this.stage,
+      missionTime: this.missionTime,
+      checkpoint: this.checkpoint,
+      assists: this.assists,
+      tower: this.tower,
+      vehicle: v && {
+        kind: v.kind, pos: v.pos, vel: v.vel, theta: v.theta, phi: v.phi,
+        thetaRate: v.thetaRate, phiRate: v.phiRate, throttle: v.throttle, fuel: v.fuel,
+        flipped: v.flipped, caught: v.caught, destroyed: v.destroyed,
+      },
+    }));
+  }
+}
