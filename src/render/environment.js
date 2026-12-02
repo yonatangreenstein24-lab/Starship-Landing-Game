@@ -432,7 +432,7 @@ function buildEnvMaps(renderer) {
 
 // ---------------------------------------------------------------- build / update
 
-export function buildEnvironment(scene, renderer) {
+export function buildEnvironment(scene, renderer, { mobile = false } = {}) {
   const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), skyMaterial());
   sky.scale.setScalar(300000);
   sky.frustumCulled = false;
@@ -445,7 +445,7 @@ export function buildEnvironment(scene, renderer) {
 
   const sun = new THREE.DirectionalLight(SUN_COLOR, 5.2);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(mobile ? 1024 : 2048, mobile ? 1024 : 2048);
   const sc = sun.shadow.camera;
   sc.left = -140; sc.right = 140; sc.top = 140; sc.bottom = -140; sc.near = 10; sc.far = 1800;
   sun.shadow.bias = -0.00025;

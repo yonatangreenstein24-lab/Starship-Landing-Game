@@ -8,8 +8,9 @@
     "build": "node scripts/build.mjs",
     "test": "node --test test/sim.test.mjs",
     "test:e2e": "node test/e2e.mjs",
+    "test:mobile": "node test/e2e-mobile.mjs",
     "views": "node test/views.mjs",
-    "check": "npm run build && npm test && npm run test:e2e"
+    "check": "npm run build && npm test && npm run test:e2e && npm run test:mobile"
   },
   "devDependencies": {
     "esbuild": "0.24.0",

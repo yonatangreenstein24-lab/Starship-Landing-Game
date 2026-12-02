@@ -28,9 +28,10 @@ const INTRO_LIFTOFF = 5, INTRO_STAGING = 16.5;
 const TOWER_CAM = V(TOWER.faceX + 6, 141, 34);
 
 export class GameRenderer {
-  constructor(canvas) {
+  constructor(canvas, { mobile = false } = {}) {
+    this.mobile = mobile;
     const r = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.maxPR = Math.min(window.devicePixelRatio || 1, 2);
+    this.maxPR = Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2);
     this.pr = this.maxPR;
     r.setPixelRatio(this.pr);
     r.toneMapping = THREE.ACESFilmicToneMapping;
@@ -41,7 +42,7 @@ export class GameRenderer {
     this.renderer = r;
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.5, 400000);
-    this.env = buildEnvironment(this.scene, r);
+    this.env = buildEnvironment(this.scene, r, { mobile });
     this.site = buildSite(this.scene);
     this.booster = buildBooster();
     this.ship = buildShip();
@@ -78,7 +79,7 @@ export class GameRenderer {
     this.shake = 0;
     this.catchFxT = 99;
     // Bloom + broadcast grade; fall back to direct rendering if the GPU can't do it.
-    try { this.post = createPost(r, this.scene, this.camera); } catch (err) { console.warn('post-processing unavailable', err); this.post = null; }
+    try { this.post = createPost(r, this.scene, this.camera, { mobile }); } catch (err) { console.warn('post-processing unavailable', err); this.post = null; }
     this.resize();
     window.addEventListener('resize', () => this.resize());
   }
