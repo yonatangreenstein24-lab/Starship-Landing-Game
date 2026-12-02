@@ -34,8 +34,9 @@ async function freshPage() {
   const page = await browser.newPage({ viewport: { width: 1280, height: 760 } });
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto(PAGE);
-  await page.waitForFunction(() => window.__starship);
+  // software WebGL compiles shaders and paints the land maps slowly; allow for it
+  await page.goto(PAGE, { timeout: 120000 });
+  await page.waitForFunction(() => window.__starship, null, { timeout: 120000 });
   await page.mouse.click(640, 300);
   await page.addScriptTag({ content: pilotJs });
   await page.evaluate(() => window.__starship.setRenderPaused(true));
@@ -104,6 +105,7 @@ await check('intro plays with a visible Skip button right away', async () => {
   await nextFrames(page);
   assert.equal(await page.evaluate(() => window.__starship.renderError), null);
   await shot(page, '01-intro-pad');
+  await page.evaluate(() => window.__starship.setRenderPaused(true));
 });
 
 let skippedSnap;
