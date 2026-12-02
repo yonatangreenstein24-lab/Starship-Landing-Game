@@ -315,7 +315,33 @@ export function buildSite(scene) {
   // ---- concrete pad, scorch and markings
   const conc = concreteTexture();
   conc.repeat.set(9, 9);
-  const pad = new THREE.Mesh(new THREE.CircleGeometry(160, 72), new THREE.MeshStandardMaterial({ map: conc, roughness: 0.92, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
+  const padMat = new THREE.MeshStandardMaterial({ map: conc, roughness: 0.92, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
+  // Break up the repeating concrete: slab joints every 6 m, large stains, and a second
+  // rotated sample of the texture blended in by world-space noise.
+  padMat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vPadW;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvPadW = (modelMatrix * vec4(transformed, 1.0)).xz;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec2 vPadW;
+        float pH(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+        float pN(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(mix(pH(i), pH(i + vec2(1, 0)), u.x), mix(pH(i + vec2(0, 1)), pH(i + vec2(1, 1)), u.x), u.y); }`)
+      .replace('#include <map_fragment>', `
+        vec4 c1 = texture2D(map, vMapUv);
+        vec4 c2 = texture2D(map, mat2(0.8, 0.6, -0.6, 0.8) * vPadW / 23.0);
+        float bl = smoothstep(0.3, 0.7, pN(vPadW * 0.03));
+        vec4 texelColor = mix(c1, c2, bl);
+        diffuseColor *= texelColor;
+        vec2 slab = abs(fract(vPadW / 6.0) - 0.5);
+        float joint = 1.0 - smoothstep(0.0, 0.012, 0.5 - max(slab.x, slab.y));
+        float fwj = fwidth(vPadW.x);
+        diffuseColor.rgb *= 1.0 - 0.28 * joint * (1.0 - smoothstep(0.05, 0.4, fwj));
+        diffuseColor.rgb *= 0.86 + 0.24 * pN(vPadW * 0.012) + 0.08 * (pH(floor(vPadW / 6.0)) - 0.5);
+      `);
+  };
+  const pad = new THREE.Mesh(new THREE.CircleGeometry(160, 72), padMat);
   pad.rotation.x = -Math.PI / 2;
   pad.position.set(-25, 0.08, 0);
   pad.receiveShadow = true;

@@ -602,7 +602,7 @@ export function updateEnvironment(env, focus, time, camPos, span = 140) {
   env.ocean.material.uniforms.uAlt.value = alt;
   // Haze: thick along the ground near sea level, clearing as the camera climbs.
   const k = Math.min(1, alt / 15000);
-  env.scene.fog.density = 0.000030 * (1 - 0.55 * k);
+  env.scene.fog.density = 0.000030 * (1 - 0.72 * Math.min(1, alt / 9000));
   env.scene.fog.color.copy(horizonColorJS(alt));
   // Brighter, whiter light above the haze.
   env.sun.intensity = 5.2 + 1.2 * k;

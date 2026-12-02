@@ -43,14 +43,18 @@ export class GameRenderer {
     this.renderer = r;
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.5, 400000);
+    const tb = performance.now();
     this.env = buildEnvironment(this.scene, r, { mobile });
+    const te = performance.now();
     this.site = buildSite(this.scene);
     this.booster = buildBooster();
     this.ship = buildShip();
     this.scene.add(this.booster.root, this.ship.root);
     this.catchGuide = buildCatchGuide(this.scene);
     this.city = buildCity(this.scene, this.env.landMaps, { mobile });
+    const tc = performance.now();
     this.props = buildProps(this.scene, this.env.landMaps, { mobile });
+    this.buildMs = { environment: Math.round(te - tb), city: Math.round(tc - te), props: Math.round(performance.now() - tc) };
     this.space = buildSpace(this.scene);
     this.spaceOn = false;
     this.smoke = new ParticleField(2600);
@@ -101,7 +105,7 @@ export class GameRenderer {
 
   stats() {
     const info = this.renderer.info;
-    return { pixelRatio: this.fixedPR || this.pr, frameMs: +this.perf.ema.toFixed(1), calls: info.render.calls, triangles: info.render.triangles, smoke: this.smoke.live, fire: this.fire.live };
+    return { build: this.buildMs, pixelRatio: this.fixedPR || this.pr, frameMs: +this.perf.ema.toFixed(1), calls: info.render.calls, triangles: info.render.triangles, smoke: this.smoke.live, fire: this.fire.live };
   }
 
   // Keep the Artifact responsive: lower the resolution when frames run long, and climb

@@ -92,10 +92,10 @@ export function buildProps(scene, maps, { mobile = false } = {}) {
       const s = 0.8 + r() * r() * 3.2;
       const shade = 0.75 + r() * 0.5;
       bushes.push({ x, z, sx: s * (0.9 + r() * 0.5), sy: s * (0.6 + r() * 0.5), sz: s * (0.9 + r() * 0.5), ry: r() * 6.28,
-        color: new THREE.Color(0.12 * shade, 0.15 * shade, 0.07 * shade).lerp(new THREE.Color(0.30, 0.27, 0.17), r() * r() * 0.8) });
+        color: new THREE.Color(0.075 * shade, 0.10 * shade, 0.045 * shade).lerp(new THREE.Color(0.19, 0.18, 0.12), 0.1 + r() * 0.35) });
     }
   }
-  const bushMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true });
+  const bushMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 });
   const bushMesh = instanced(bushGeometry(), bushMat, bushes, { shadow: true });
   group.add(bushMesh);
 

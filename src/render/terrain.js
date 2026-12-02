@@ -124,7 +124,7 @@ export function highway4() {
 
 const farmEdge = (z) => -13500 - 2200 * Math.sin(z / 9000) - 900 * Math.sin(z / 2300 + 1);
 
-const CROPS = ['#5d7638', '#6d8442', '#7c8f4c', '#4f6a33', '#8a7a58', '#7a6a4c', '#9c8d68', '#a89c74', '#6a5a42', '#8f9658', '#b0a37c', '#647a44'];
+const CROPS = ['#66774a', '#717f50', '#7b8656', '#5f6f44', '#87795c', '#7d7055', '#958a6c', '#a19779', '#74684f', '#8a8f62', '#a89d80', '#6b7a4e', '#8c8068', '#7f8a5c'];
 
 function paintFar(n) {
   const P = new Painter(n, FAR);
@@ -157,7 +157,8 @@ function paintFar(n) {
         if (r() < 0.07) continue; // fallow / brush
         const fx0 = gx + a * Q + 5, fz0 = gz + b * Q + 5, fx1 = gx + c * Q - 5, fz1 = gz + d * Q - 5;
         P.fill(rect(fx0, fz0, fx1, fz1), pick(CROPS), MASK.field);
-        if (r() < 0.25) P.fill(rect(fx0, fz0, fx1, fz1), pick(CROPS), null, 0.5); // patchy crop
+        if (r() < 0.35) P.fill(rect(fx0, fz0, fx1, fz1), pick(CROPS), null, 0.45); // patchy crop
+        if (r() < 0.3) P.blot(fx0 + (fx1 - fx0) * r(), fz0 + (fz1 - fz0) * r(), 120 + r() * 160, r() < 0.5 ? '70,80,50' : '160,150,120', 0.25); // wet/dry spots
       }
       if (r() < 0.06) P.fill(ellipse(gx + Q * (0.2 + r() * 0.6), gz + Q * (0.2 + r() * 0.6), 30 + r() * 50, 20 + r() * 40), '#3c4f4a', MASK.water);
       if (r() < 0.12) P.line([[gx, gz], [gx, gz + Q]], 14, '#3f4f2c', MASK.natural, 0.8); // windbreak
@@ -172,7 +173,21 @@ function paintFar(n) {
   }
 
   // 3. Towns (water and roads are painted over them afterwards).
-  const town = (cx, cz, rx, rz, seed, density = 0.6, rough = 0.25, rot = 0) => P.fill(blob(cx, cz, rx, rz, seed, rough, rot), '#878379', MASK.houses(density));
+  const town = (cx, cz, rx, rz, seed, density = 0.6, rough = 0.25, rot = 0) => {
+    const path = blob(cx, cz, rx, rz, seed, rough, rot);
+    P.fill(path, '#76776a', MASK.houses(density));
+    // neighbourhood variety: leafy older blocks, bare new subdivisions, grey strips
+    P.g.save(); P.g.beginPath(); path(P.g); P.g.clip();
+    const n = Math.round((rx * rz) / 60000);
+    for (let i = 0; i < n; i++) {
+      const x = cx + (r() * 2 - 1) * rx * 1.2, z = cz + (r() * 2 - 1) * rz * 1.2;
+      const k = r();
+      P.blot(x, z, 80 + r() * 350, k < 0.45 ? '62,74,48' : k < 0.75 ? '150,144,128' : '112,110,104', 0.3 + r() * 0.3);
+    }
+    for (let x = Math.floor((cx - rx * 1.3) / 512) * 512; x < cx + rx * 1.3; x += 512) P.line([[x, cz - rz * 1.3], [x, cz + rz * 1.3]], 12, 'rgba(70,70,66,0.5)', null);
+    for (let z = Math.floor((cz - rz * 1.3) / 384) * 384; z < cz + rz * 1.3; z += 384) P.line([[cx - rx * 1.3, z], [cx + rx * 1.3, z]], 12, 'rgba(70,70,66,0.5)', null);
+    P.g.restore();
+  };
   const B = BROWNSVILLE, M = MATAMOROS;
   town(B.x, B.z, B.r, B.r * 0.85, 11, 0.65);
   town(B.x - 4500, B.z - 6500, 3200, 2600, 12, 0.5);
@@ -191,7 +206,7 @@ function paintFar(n) {
     for (let z = PASS_Z - 650; z > -17000; z -= 200) pts.push([shoreX(z) - 230, z]);
     for (let z = -17000; z <= PASS_Z - 650; z += 200) pts.push([shoreX(z) - LAGUNA_W0 + 120, z]);
     g.moveTo(pts[0][0], pts[0][1]); for (const p of pts) g.lineTo(p[0], p[1]); g.closePath();
-  }, '#8e8a80', MASK.houses(0.7));
+  }, '#86857a', MASK.houses(0.7));
   // commercial and industrial districts, parks and downtown cores
   for (let i = 0; i < 70; i++) {
     const c = r() < 0.55 ? B : M;
@@ -243,10 +258,10 @@ function paintFar(n) {
   const river = riverPoints();
   P.line(river, 300, '#4f5a39', MASK.natural, 0.85);
   P.line(river, 75, '#5b5d44', MASK.water);
-  for (let i = 0; i < 40; i++) { // resacas: old river loops
+  for (let i = 0; i < 22; i++) { // resacas: old river loops
     const base = river[Math.floor(r() * (river.length * 0.8)) + 60];
     if (!base) continue;
-    const cx = base[0] + (r() - 0.5) * 4000, cz = base[1] - 600 - r() * 5000;
+    const cx = base[0] + (r() - 0.5) * 2500, cz = base[1] - 500 - r() * 2500;
     const rad = 350 + r() * 600, a0 = r() * 6.28;
     const draw = (g) => g.arc(cx, cz, rad, a0, a0 + 2.2 + r() * 1.5);
     P.g.lineCap = 'round'; P.mg.lineCap = 'round';
